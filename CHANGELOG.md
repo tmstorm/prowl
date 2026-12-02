@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.10.0](https://github.com/tmstorm/prowl/compare/v0.9.0...v0.10.0) (2026-12-02)
+
+
+### Features
+
+* **agent:** name the PR in PROWL_REVIEW on each agent prowl starts ([#110](https://github.com/tmstorm/prowl/issues/110)) ([b8dbd74](https://github.com/tmstorm/prowl/commit/b8dbd746a4812ed8587710b45f829f34b072ac0b))
+
+
+### Bug Fixes
+
+* **skill:** refresh the prowl-findings skills an earlier prowl wrote ([#109](https://github.com/tmstorm/prowl/issues/109)) ([1f61e61](https://github.com/tmstorm/prowl/commit/1f61e61ddcc9c86218e52f2e1d582e3763b59e0f))
+
 ## [0.9.0](https://github.com/tmstorm/prowl/compare/v0.8.0...v0.9.0) (2026-11-26)
 
 
