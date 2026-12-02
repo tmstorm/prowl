@@ -18,18 +18,19 @@ import (
 // whole context, and there is no chat.
 //
 // The program gets PROWL_SCHEMA (a file with the JSON Schema), PROWL_MODEL
-// (the configured model, may be empty) and runs in the PR's worktree.
+// (the configured model, may be empty) and PROWL_REVIEW (the PR or branch),
+// and runs in the PR's worktree.
 //
 // login and status are the optional login_command and status_command, so the
 // Accounts popup and the logout warnings work for any agent.
 type commandBackend struct{ command, login, status string }
 
-func (commandBackend) Name() string                              { return "command" }
-func (commandBackend) Resumes() bool                             { return false }
-func (commandBackend) ChatQuit() string                          { return "" }
-func (commandBackend) Models() []string                          { return []string{""} }
-func (commandBackend) SkillDirs() []string                       { return nil }
-func (commandBackend) Chat(_, _, _ string, _ []string) *exec.Cmd { return nil }
+func (commandBackend) Name() string        { return "command" }
+func (commandBackend) Resumes() bool       { return false }
+func (commandBackend) ChatQuit() string    { return "" }
+func (commandBackend) Models() []string    { return []string{""} }
+func (commandBackend) SkillDirs() []string { return nil }
+func (commandBackend) Chat(Turn) *exec.Cmd { return nil }
 
 func (b commandBackend) Check() error {
 	if strings.TrimSpace(b.command) == "" {
@@ -63,7 +64,7 @@ func (b commandBackend) Review(ctx context.Context, t Turn) (*result, string, er
 	cmd := shell(ctx, b.command)
 	platform.KillGroup(cmd)
 	cmd.Dir = t.Dir
-	cmd.Env = append(CleanEnv(), "PROWL_SCHEMA="+schemaPath, "PROWL_MODEL="+t.Model)
+	cmd.Env = append(t.env(), "PROWL_SCHEMA="+schemaPath, "PROWL_MODEL="+t.Model)
 	cmd.Stdin = strings.NewReader(t.Prompt + "\n\nReply with only JSON matching this schema, no other text:\n" + t.Schema + "\n")
 	var out bytes.Buffer
 	cmd.Stdout = &out

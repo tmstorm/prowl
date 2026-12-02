@@ -73,6 +73,9 @@ func TestRunReview(t *testing.T) {
 	if strings.Index(turns[1], "## How to review") > strings.Index(turns[1], "Review focus: adversarial") {
 		t.Error("the profile's focus should come after the review instructions, so it wins")
 	}
+	if env := read(filepath.Join(bin, "env")); env != "o/api#7\no/api#7\n" {
+		t.Errorf("each turn's agent should get PROWL_REVIEW naming the PR, got %q", env)
+	}
 	if n := read(filepath.Join(bin, "notified")); !strings.Contains(n, "api#7: 1 finding\n") {
 		t.Errorf("notification: %q", n)
 	}
@@ -135,6 +138,7 @@ printf '%s\n' "$2" | sed -E 's/^display notification "(.*)" with title .*/\1/' >
 	_ = os.WriteFile(filepath.Join(bin, "claude"), []byte(`#!/bin/sh
 d="$(dirname "$0")"
 printf '%s\n' "$@" >> "$d/args"
+echo "$PROWL_REVIEW" >> "$d/env"
 echo '=== turn' >> "$d/prompts"
 cat >> "$d/prompts"
 echo '{"type":"system","subtype":"init","model":"claude-test"}'

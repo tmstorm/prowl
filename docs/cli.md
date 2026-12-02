@@ -201,6 +201,8 @@ A `command` agent can join in with `login_command` (what logging in runs) and `s
 
 A `command` reviewer gets `PROWL_SCHEMA` (the path of a file with the JSON Schema its review must match) and `PROWL_MODEL` (its model from `[agent.models]`) in its environment.
 
+Every agent prowl starts for a review, a summary or a chat about a review gets `PROWL_REVIEW`, the PR (`owner/repo#12`) or branch (`local:owner/repo@branch`) it works on, so a tool that lists agent sessions can say what one is for.
+
 ## Files
 
 | Path | Holds |

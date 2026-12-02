@@ -15,6 +15,7 @@ import (
 
 // Turn is one headless request to an agent.
 type Turn struct {
+	Key         string   // the PR or branch the turn is for, as gh.PRKey or gh.LocalKey
 	Dir         string   // the PR worktree; the agent runs here
 	Prompt      string   // sent on stdin
 	Session     string   // non-empty: continue this session
@@ -30,6 +31,12 @@ func (t Turn) activity(s string) {
 	if t.Activity != nil {
 		t.Activity(s)
 	}
+}
+
+// env is the agent's environment: CleanEnv, and PROWL_REVIEW naming the PR
+// or branch, so a tool that lists agent sessions can say what one is for.
+func (t Turn) env() []string {
+	return append(CleanEnv(), "PROWL_REVIEW="+t.Key)
 }
 
 func (t Turn) setModel(s string) {
@@ -49,9 +56,9 @@ type Backend interface {
 	// Resumes is true when Review can continue a session. Without it prowl
 	// resends the context with the earlier review on every turn.
 	Resumes() bool
-	// Chat is the interactive session for the review's chat, or nil if the agent
-	// has none.
-	Chat(session, dir, model string, toolServer []string) *exec.Cmd
+	// Chat is the interactive session resuming t.Session for the review's
+	// chat, or nil if the agent has none. It takes no prompt.
+	Chat(t Turn) *exec.Cmd
 	// ChatQuit is what ends the interactive session, e.g. "/exit".
 	ChatQuit() string
 	// Models are the models to pick from in the options menu, as the agent
@@ -116,7 +123,7 @@ func ReviewerTitle(reviewer string) string {
 func stream(ctx context.Context, t Turn, bin string, args []string, each func(line []byte)) error {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	platform.KillGroup(cmd)
-	cmd.Dir, cmd.Env, cmd.Stdin, cmd.Stderr = t.Dir, CleanEnv(), strings.NewReader(t.Prompt), os.Stderr
+	cmd.Dir, cmd.Env, cmd.Stdin, cmd.Stderr = t.Dir, t.env(), strings.NewReader(t.Prompt), os.Stderr
 	out, err := cmd.StdoutPipe()
 	if err != nil {
 		return err
