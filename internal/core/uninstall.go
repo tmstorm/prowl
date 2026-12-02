@@ -18,20 +18,21 @@ import (
 type Footprint struct {
 	Service   bool     // prowl watch runs at login
 	Checkouts []string // your checkouts holding prowl's review worktrees or refs
-	Skills    []string // prowl-findings skills as this prowl writes them
+	Skills    []string // prowl-findings skills as a prowl release wrote them
 	Man       []string // the man pages the install script put in ManDir
-	Kept      []string // prowl-findings skills that differ, which stay
+	Kept      []string // prowl-findings skills you changed, which stay
 	Binary    string   // the prowl binary, when prowl may remove it
 	Command   string   // what removes prowl when something else owns it
 	Dirs      []string // the config and data dirs, with purge
 	Images    []string // the agent's run images, which stay: you may use them elsewhere
 }
 
-// FindFootprint lists what uninstalling the prowl at exe removes. purge adds
-// the config and data dirs; without it they stay for a reinstall.
-func FindFootprint(cfg config.Config, exe string, purge bool) Footprint {
+// FindFootprint lists what uninstalling the prowl at exe removes, skillDirs
+// being where `prowl skill install` wrote the skill. purge adds the config
+// and data dirs; without it they stay for a reinstall.
+func FindFootprint(cfg config.Config, exe string, skillDirs []string, purge bool) Footprint {
 	f := Footprint{Service: platform.ServiceInstalled(), Checkouts: agent.Checkouts(cfg.ExpandedRepoRoots())}
-	f.Skills, f.Kept = skill.Found()
+	f.Skills, f.Kept = skill.Found(skill.Dirs(skillDirs))
 	if dir := ManDir(); dir != "" {
 		f.Man = slices.DeleteFunc(docs.ManPaths(dir), func(p string) bool { return !exists(p) })
 	}

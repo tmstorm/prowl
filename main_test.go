@@ -16,6 +16,7 @@ import (
 	"github.com/tmstorm/prowl/internal/gh"
 	"github.com/tmstorm/prowl/internal/ghtest"
 	"github.com/tmstorm/prowl/internal/logs"
+	"github.com/tmstorm/prowl/internal/skill"
 	"github.com/tmstorm/prowl/internal/store"
 )
 
@@ -46,6 +47,48 @@ func TestHelp(t *testing.T) {
 	}
 }
 
+// The first run of each version refreshes a skill an earlier prowl wrote,
+// as the prowl that ran the update is the older one. prowl skill install
+// records where it wrote the skill, so prowl skill refresh finds it there,
+// and leaves the one you changed.
+func TestSkillRefresh(t *testing.T) {
+	home := t.TempDir()
+	for _, v := range []string{"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "APPDATA", "LOCALAPPDATA"} {
+		t.Setenv(v, filepath.Join(home, v))
+	}
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
+	old, err := os.ReadFile(filepath.Join("internal", "skill", "testdata", "SKILL-v0.1.0.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(home)
+	claude := filepath.Join(skill.Dir("claude"), "SKILL.md")
+	_ = os.MkdirAll(filepath.Dir(claude), 0o755)
+	_ = os.WriteFile(claude, old, 0o644)
+	stdout(t, func() error { return run([]string{"skill", "install", "custom"}) })
+	if b, _ := os.ReadFile(claude); string(b) != string(skill.Content) {
+		t.Error("the first run of this version didn't refresh the skill an earlier prowl wrote")
+	}
+	stdout(t, func() error { return run([]string{"skill", "install", "--agent", "codex"}) })
+	custom := filepath.Join(home, "custom", "SKILL.md")
+	_ = os.WriteFile(custom, old, 0o644)
+	_ = os.WriteFile(filepath.Join(skill.Dir("codex"), "SKILL.md"), []byte("my own version"), 0o644)
+
+	out := stdout(t, func() error { return run([]string{"skill", "refresh"}) })
+	if b, _ := os.ReadFile(custom); string(b) != string(skill.Content) {
+		t.Error("the skill in the dir you installed it to wasn't refreshed")
+	}
+	if !strings.Contains(out, skill.Dir("codex")+" as it is: you changed it") {
+		t.Errorf("refresh didn't say it left the changed skill: %q", out)
+	}
+	_ = os.WriteFile(claude, old, 0o644)
+	stdout(t, func() error { return run([]string{"skill", "print"}) })
+	if b, _ := os.ReadFile(claude); string(b) != string(old) {
+		t.Error("a later run of the same version refreshed the skills again")
+	}
+}
+
 // stdout is what f prints, failing the test if f fails.
 func stdout(t *testing.T, f func() error) string {
 	t.Helper()
@@ -69,9 +112,11 @@ func stdout(t *testing.T, f func() error) string {
 // arguments, with the value after a space or an =.
 func TestFlags(t *testing.T) {
 	home := t.TempDir()
-	for _, v := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "APPDATA", "LOCALAPPDATA"} {
+	for _, v := range []string{"HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "APPDATA", "LOCALAPPDATA"} {
 		t.Setenv(v, filepath.Join(home, v))
 	}
+	t.Setenv("CLAUDE_CONFIG_DIR", "")
+	t.Setenv("CODEX_HOME", "")
 	for _, c := range []struct {
 		args []string
 		want string
