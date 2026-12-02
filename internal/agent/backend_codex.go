@@ -60,17 +60,17 @@ func (codexBackend) SkillDirs() []string {
 	return []string{filepath.Join(codexHome(), "skills"), filepath.Join(home, ".agents", "skills")}
 }
 
-func (codexBackend) Chat(session, dir, model string, toolServer []string) *exec.Cmd {
+func (codexBackend) Chat(t Turn) *exec.Cmd {
 	args := []string{"resume"}
-	if model != "" {
-		args = append(args, "-m", model)
+	if t.Model != "" {
+		args = append(args, "-m", t.Model)
 	}
-	if len(toolServer) > 0 {
-		args = append(args, codexToolServer(toolServer)...)
+	if len(t.ToolServer) > 0 {
+		args = append(args, codexToolServer(t.ToolServer)...)
 	}
-	cmd := exec.Command("codex", append(args, session)...)
-	cmd.Dir = dir
-	cmd.Env = CleanEnv()
+	cmd := exec.Command("codex", append(args, t.Session)...)
+	cmd.Dir = t.Dir
+	cmd.Env = t.env()
 	return cmd
 }
 

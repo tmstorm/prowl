@@ -127,16 +127,20 @@ echo '{"type":"result","session_id":"s-1","structured_output":`+review+`}'
 }
 
 // Command: any program, prompt on stdin, JSON on stdout (fenced is fine),
-// and its login through status_command.
+// PROWL_REVIEW naming the PR, and its login through status_command.
 func TestCommandAgent(t *testing.T) {
 	be := backend(t, "command", func(c *config.Config) {
-		c.Agent.Command = "cat > /dev/null; echo 'Here you go:'; echo '```json'; echo '" + review + "'; echo '```'"
+		c.Agent.Command = "cat > /dev/null; echo \"$PROWL_REVIEW\" > review; echo 'Here you go:'; echo '```json'; echo '" + review + "'; echo '```'"
 		c.Agent.StatusCommand = `echo '{"loggedIn":true,"account":"me","expiresAt":"2030-01-01T00:00:00Z"}'`
 		c.Agent.LoginCommand = "true"
 	})
-	res, sid, err := be.Review(t.Context(), agent.Turn{Dir: t.TempDir(), Prompt: "p"})
+	dir := t.TempDir()
+	res, sid, err := be.Review(t.Context(), agent.Turn{Key: "o/api#7", Dir: dir, Prompt: "p"})
 	if err != nil || sid != "" || len(res.Findings) != 1 {
 		t.Fatalf("sid %q review %+v err %v", sid, res, err)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "review")); string(b) != "o/api#7\n" {
+		t.Errorf("PROWL_REVIEW: %q", b)
 	}
 	if a := be.Auth(); !a.LoggedIn || a.Account != "me" || a.Expires.Year() != 2030 || be.Login() == nil {
 		t.Fatalf("auth %+v", a)

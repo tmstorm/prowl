@@ -444,6 +444,9 @@ func TestChat(t *testing.T) {
 		!strings.Contains(args, `"args":["agent-tools","o/api",`+strconv.Quote(wt)+`,"--chat"]`) || !strings.Contains(args, "--allowedTools mcp__prowl__run,mcp__prowl__docs") || spec.Dir != wt || spec.Quit == "" {
 		t.Fatalf("a chat gets the docs tool without a run image: %q in %s, quit %q", spec.Args, spec.Dir, spec.Quit)
 	}
+	if !slices.Contains(spec.Env, "PROWL_REVIEW=o/api#1") {
+		t.Error("the chat's agent should get PROWL_REVIEW naming the PR")
+	}
 
 	bin := t.TempDir()
 	_ = os.WriteFile(filepath.Join(bin, "docker"), []byte("#!/bin/sh\n"), 0o755)
@@ -604,7 +607,8 @@ func TestApproveWithPending(t *testing.T) {
 }
 
 // summarizer puts a claude on PATH that answers a summary turn with text,
-// counting its runs in the returned file, or fails when text is empty.
+// writing a line for each run, with its PROWL_REVIEW, to the returned file,
+// or fails when text is empty.
 func summarizer(t *testing.T, text string) string {
 	t.Helper()
 	bin := t.TempDir()
@@ -613,7 +617,7 @@ func summarizer(t *testing.T, text string) string {
 	if text == "" {
 		answer = "exit 1"
 	}
-	script := "#!/bin/sh\ncase \"$1\" in auth) echo '{\"loggedIn\":true}';; *) echo run >> " + count + "; cat > /dev/null\n" + answer + ";; esac\n"
+	script := "#!/bin/sh\ncase \"$1\" in auth) echo '{\"loggedIn\":true}';; *) echo run \"$PROWL_REVIEW\" >> " + count + "; cat > /dev/null\n" + answer + ";; esac\n"
 	if err := os.WriteFile(filepath.Join(bin, "claude"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -626,10 +630,13 @@ func TestSummarize(t *testing.T) {
 	fake := &ghtest.GitHub{PRs: []gh.PR{ghtest.Requested(ghtest.PR("api", 7, "fix: crash", "alice"), "me")}, Diffs: map[int]string{7: "diff --git a/a.go b/a.go\n"}}
 	co, st := newCore(t, fake)
 	refresh(t, co)
-	summarizer(t, "Adds retries.")
+	runs := summarizer(t, "Adds retries.")
 	sum, err := co.Summarize(t.Context(), "o/api#7")
 	if err != nil || sum.Text != "Adds retries." || sum.HeadOid != "abc1234" {
 		t.Fatalf("summary: %v %+v", err, sum)
+	}
+	if b, _ := os.ReadFile(runs); string(b) != "run o/api#7\n" {
+		t.Errorf("the summary's agent should get PROWL_REVIEW naming the PR: %q", b)
 	}
 	if co.Summary("o/api#7") == nil || len(co.Summarizing()) != 0 {
 		t.Fatal("the summary isn't kept, or still shows as being written")

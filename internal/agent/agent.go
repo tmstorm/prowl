@@ -615,7 +615,7 @@ func (r *jobRun) turn(ctx context.Context, input, session, phase string) (*resul
 	start := time.Now()
 	defer func() { r.log.Info("turn done", "phase", phase, "took", since(start)) }()
 	res, session, err := r.be.Review(ctx, Turn{
-		Dir: r.wt, Prompt: input, Session: session, Model: r.cfg.Agent.Model(r.be.Name()),
+		Key: r.key, Dir: r.wt, Prompt: input, Session: session, Model: r.cfg.Agent.Model(r.be.Name()),
 		Schema:      Schema(r.cfg.Agent.Severities()),
 		ContextDirs: existingDirs(r.cfg.ExpandedContextDirs()),
 		ToolServer:  r.tools,

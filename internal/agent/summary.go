@@ -53,7 +53,7 @@ Be concise. No praise, no review findings, no verdict.
 `, j.Number, j.Repo, j.Title, j.Author, j.Body, diff, cut)
 	model := cfg.Agent.SummaryModel(be.Name())
 	used := model
-	res, _, err := be.Review(ctx, Turn{Dir: dir, Prompt: prompt, Model: model, Schema: summarySchema, SetModel: func(m string) { used = m }})
+	res, _, err := be.Review(ctx, Turn{Key: j.Key(), Dir: dir, Prompt: prompt, Model: model, Schema: summarySchema, SetModel: func(m string) { used = m }})
 	if err != nil {
 		return "", "", fmt.Errorf("summarize %s#%d: %w", j.Repo, j.Number, err)
 	}
