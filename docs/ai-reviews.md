@@ -49,7 +49,7 @@ Models are per agent, under `[agent.models]`. In the options, each agent's model
 
 ## Severities
 
-Every finding is must-fix (blocks the merge), should-fix (a real problem that doesn't block it) or a nit. Must-fix findings are always reported; `should_fix` and `nits` under `[agent]` turn the other two off, and the agent can't return a severity you turned off.
+Every finding is must-fix (blocks the merge), should-fix (a real problem that doesn't block it) or a nit. Must-fix findings are always reported; `should_fix` and `nits` under `[agent]` turn the other two off, and the agent can't return a severity you turned off. These settings decide over any rule about which severities a review reports in your own or the repo's `CLAUDE.md` or `AGENTS.md`. prowl says so in the agent's system prompt, which for Codex replaces any `developer_instructions` in your Codex config during a review.
 
 `review_instructions` replaces prowl's instructions for what to look for and how to write it, e.g. to add team conventions. The config file shows the built-in text commented out, and the options open it in your editor. Severities and the review format stay fixed.
 

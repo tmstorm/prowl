@@ -57,7 +57,7 @@ echo '{"type":"turn.completed"}'
 `)
 	be := backend(t, "codex")
 	var acts []string
-	res, sid, err := be.Review(t.Context(), agent.Turn{Dir: t.TempDir(), Prompt: "review it", Model: "gpt-x",
+	res, sid, err := be.Review(t.Context(), agent.Turn{Dir: t.TempDir(), Prompt: "review it", Model: "gpt-x", System: `say "hi"`,
 		Activity: func(s string) { acts = append(acts, s) }})
 	if err != nil {
 		t.Fatal(err)
@@ -66,7 +66,7 @@ echo '{"type":"turn.completed"}'
 		t.Fatalf("got session %q, review %+v", sid, res)
 	}
 	args := read(filepath.Join(dir, "args"))
-	for _, want := range []string{"exec", "--json", "--output-schema", `sandbox_mode="read-only"`, "-m\ngpt-x", "\n-\n"} {
+	for _, want := range []string{"exec", "--json", "--output-schema", `sandbox_mode="read-only"`, "-m\ngpt-x", "\n-\n", `developer_instructions="say \"hi\""`} {
 		if !strings.Contains(args, want) {
 			t.Errorf("codex args missing %q:\n%s", want, args)
 		}
@@ -114,14 +114,14 @@ echo '{"type":"assistant","message":{"content":[{"type":"tool_use","name":"Read"
 echo '{"type":"result","session_id":"s-1","structured_output":`+review+`}'
 `)
 	var model string
-	res, sid, err := backend(t, "claude").Review(t.Context(), agent.Turn{Dir: t.TempDir(), Prompt: "p", Session: "s-0", SetModel: func(m string) { model = m }})
+	res, sid, err := backend(t, "claude").Review(t.Context(), agent.Turn{Dir: t.TempDir(), Prompt: "p", Session: "s-0", System: "sys", SetModel: func(m string) { model = m }})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if sid != "s-1" || model != "claude-test-1" || len(res.Findings) != 1 {
 		t.Fatalf("sid %q model %q review %+v", sid, model, res)
 	}
-	if args := read(filepath.Join(dir, "args")); !strings.Contains(args, "--resume\ns-0") || !strings.Contains(args, "--disallowedTools") {
+	if args := read(filepath.Join(dir, "args")); !strings.Contains(args, "--resume\ns-0") || !strings.Contains(args, "--disallowedTools") || !strings.Contains(args, "--append-system-prompt\nsys\n") {
 		t.Errorf("claude args:\n%s", args)
 	}
 }
@@ -130,17 +130,20 @@ echo '{"type":"result","session_id":"s-1","structured_output":`+review+`}'
 // PROWL_REVIEW naming the PR, and its login through status_command.
 func TestCommandAgent(t *testing.T) {
 	be := backend(t, "command", func(c *config.Config) {
-		c.Agent.Command = "cat > /dev/null; echo \"$PROWL_REVIEW\" > review; echo 'Here you go:'; echo '```json'; echo '" + review + "'; echo '```'"
+		c.Agent.Command = "cat > prompt; echo \"$PROWL_REVIEW\" > review; echo 'Here you go:'; echo '```json'; echo '" + review + "'; echo '```'"
 		c.Agent.StatusCommand = `echo '{"loggedIn":true,"account":"me","expiresAt":"2030-01-01T00:00:00Z"}'`
 		c.Agent.LoginCommand = "true"
 	})
 	dir := t.TempDir()
-	res, sid, err := be.Review(t.Context(), agent.Turn{Key: "o/api#7", Dir: dir, Prompt: "p"})
+	res, sid, err := be.Review(t.Context(), agent.Turn{Key: "o/api#7", Dir: dir, Prompt: "p", System: "sys"})
 	if err != nil || sid != "" || len(res.Findings) != 1 {
 		t.Fatalf("sid %q review %+v err %v", sid, res, err)
 	}
 	if b, _ := os.ReadFile(filepath.Join(dir, "review")); string(b) != "o/api#7\n" {
 		t.Errorf("PROWL_REVIEW: %q", b)
+	}
+	if b, _ := os.ReadFile(filepath.Join(dir, "prompt")); !strings.HasPrefix(string(b), "sys\n\np\n") {
+		t.Errorf("the system text should come first: %q", b)
 	}
 	if a := be.Auth(); !a.LoggedIn || a.Account != "me" || a.Expires.Year() != 2030 || be.Login() == nil {
 		t.Fatalf("auth %+v", a)

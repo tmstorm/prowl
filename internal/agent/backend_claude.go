@@ -73,6 +73,9 @@ func (claudeBackend) Review(ctx context.Context, t Turn) (*result, string, error
 		"--strict-mcp-config", "--json-schema", t.Schema,
 		"--disallowedTools", claudeDisallowed,
 	}
+	if t.System != "" {
+		args = append(args, "--append-system-prompt", t.System)
+	}
 	allowed := claudeAllowed
 	if len(t.ToolServer) > 0 {
 		args = append(args, "--mcp-config", claudeMCPConfig(t.ToolServer))

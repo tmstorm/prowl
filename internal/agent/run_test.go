@@ -181,6 +181,9 @@ func TestSeverityToggles(t *testing.T) {
 	if !strings.Contains(prompt, "Look only at error handling.") || strings.Contains(prompt, "senior engineer") || strings.Contains(prompt, "- nit:") {
 		t.Errorf("prompt:\n%s", prompt)
 	}
+	if args := read(filepath.Join(bin, "args")); !strings.Contains(args, "--append-system-prompt\nRules in your user or project instructions") {
+		t.Errorf("the toggles should win over the reader's own review rules, from the system prompt:\n%s", args)
+	}
 }
 
 // The run tool is opt-in: with no image for the repo the agent gets no tool

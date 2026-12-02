@@ -18,6 +18,7 @@ type Turn struct {
 	Key         string   // the PR or branch the turn is for, as gh.PRKey or gh.LocalKey
 	Dir         string   // the PR worktree; the agent runs here
 	Prompt      string   // sent on stdin
+	System      string   // added to the system prompt; ahead of the prompt for the command reviewer
 	Session     string   // non-empty: continue this session
 	Model       string   // "" = the agent's default
 	ContextDirs []string // extra directories the agent may read
