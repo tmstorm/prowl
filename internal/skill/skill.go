@@ -3,15 +3,26 @@
 package skill
 
 import (
-	"bytes"
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 )
 
 //go:embed SKILL.md
 var Content []byte
+
+// shipped is the sha256 of each SKILL.md a prowl release wrote, so prowl
+// tells a skill an older prowl wrote from one you changed. When SKILL.md
+// changes, add its hash.
+var shipped = []string{
+	"e69629bfe82ad7cace20d843e49be6ae6b37b1fea3eb8fd868dc2256aa8759db", // v0.1.0
+	"7b1289036a00d5902a99e3cf2ba907b66d5edf56045ad1e0fab92f8fd7aa7b32", // v0.7.0
+}
 
 const Name = "prowl-findings"
 
@@ -42,22 +53,47 @@ func Install(dir string) (string, error) {
 	return path, os.WriteFile(path, Content, 0o644)
 }
 
-// Found is the agents' default skill dirs holding the skill: same as this
-// prowl writes it, which `prowl uninstall` removes, or changed, by an edit or
-// an older prowl, which it leaves.
-func Found() (same, changed []string) {
-	for _, agent := range []string{"claude", "codex"} {
-		dir := Dir(agent)
+// Dirs is the agents' default skill dirs, then the dirs `prowl skill
+// install` recorded, each once.
+func Dirs(recorded []string) []string {
+	dirs := []string{Dir("claude"), Dir("codex")}
+	for _, dir := range recorded {
+		if !slices.Contains(dirs, dir) {
+			dirs = append(dirs, dir)
+		}
+	}
+	return dirs
+}
+
+// Found is the dirs holding the skill: ours, as a prowl release wrote it,
+// which `prowl uninstall` removes, or changed, by you, which it leaves.
+func Found(dirs []string) (ours, changed []string) {
+	for _, dir := range dirs {
 		b, err := os.ReadFile(filepath.Join(dir, "SKILL.md"))
-		switch {
-		case err != nil:
-		case bytes.Equal(b, Content):
-			same = append(same, dir)
-		default:
+		if err != nil {
+			continue
+		}
+		sum := sha256.Sum256(b)
+		if slices.Contains(shipped, hex.EncodeToString(sum[:])) {
+			ours = append(ours, dir)
+		} else {
 			changed = append(changed, dir)
 		}
 	}
-	return same, changed
+	return ours, changed
+}
+
+// Refresh writes this prowl's skill over each one in dirs an older prowl
+// wrote, going on past a dir it can't write. It leaves the ones you changed
+// and returns them.
+func Refresh(dirs []string) (changed []string, err error) {
+	ours, changed := Found(dirs)
+	var errs []error
+	for _, dir := range ours {
+		_, err := Install(dir)
+		errs = append(errs, err)
+	}
+	return changed, errors.Join(errs...)
 }
 
 // Remove deletes the skill from dir, and dir when nothing else is in it.

@@ -178,6 +178,9 @@ CREATE TABLE IF NOT EXISTS service (
   id INTEGER PRIMARY KEY CHECK (id = 1),
   sum TEXT NOT NULL        -- the service definition prowl last wrote, as platform.ServiceSum
 );
+CREATE TABLE IF NOT EXISTS skill_dirs ( -- where prowl skill install wrote the skill, so an update and prowl uninstall find it
+  dir TEXT PRIMARY KEY
+);
 `
 
 func Open(dir string) (*Store, error) {
@@ -1229,6 +1232,30 @@ func (s *Store) SetInstalled(tag string) error {
 func (s *Store) SetAttempted(tag string) error {
 	_, err := s.db.Exec(`UPDATE releases SET attempted = ? WHERE id = 1`, tag)
 	return wrap("set attempted", err)
+}
+
+// AddSkillDir records that `prowl skill install` wrote the skill to dir.
+func (s *Store) AddSkillDir(dir string) error {
+	_, err := s.db.Exec(`INSERT OR IGNORE INTO skill_dirs (dir) VALUES (?)`, dir)
+	return wrap("add skill dir", err)
+}
+
+// SkillDirs is every dir AddSkillDir recorded, oldest first.
+func (s *Store) SkillDirs() ([]string, error) {
+	rows, err := s.db.Query(`SELECT dir FROM skill_dirs ORDER BY rowid`)
+	if err != nil {
+		return nil, wrap("skill dirs", err)
+	}
+	defer rows.Close()
+	var dirs []string
+	for rows.Next() {
+		var dir string
+		if err := rows.Scan(&dir); err != nil {
+			return nil, wrap("skill dirs", err)
+		}
+		dirs = append(dirs, dir)
+	}
+	return dirs, wrap("skill dirs", rows.Err())
 }
 
 // SetWatcher records that the `prowl watch` with process ID pid runs, as of

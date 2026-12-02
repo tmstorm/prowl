@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"os/signal"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -52,7 +53,7 @@ usage:
   prowl findings [PR] [--all] [--prompt] [--json] [--agent NAME[:PROFILE]]
                         print a PR's AI review findings, and on your own PR
                         what reviewers left on GitHub
-  prowl skill install [--agent claude|codex] [DIR] | print
+  prowl skill install [--agent claude|codex] [DIR] | print | refresh
                         the prowl-findings skill for your coding agent
   prowl edits [--since 30d] [--repo NAME]
                         how you edited AI reviews before posting them
@@ -133,6 +134,7 @@ func run(args []string) (err error) {
 		return err
 	}
 	defer st.Close()
+	refreshOnce(st)
 
 	switch cmd {
 	case "agent-run":
@@ -195,10 +197,15 @@ func run(args []string) (err error) {
 			}
 			dir := skill.Dir(*who)
 			if len(dirs) > 0 {
-				dir = dirs[0]
+				if dir, err = filepath.Abs(dirs[0]); err != nil {
+					return err
+				}
 			}
 			path, err := skill.Install(dir)
 			if err != nil {
+				return err
+			}
+			if err := st.AddSkillDir(dir); err != nil {
 				return err
 			}
 			fmt.Println("installed", path)
@@ -207,8 +214,14 @@ func run(args []string) (err error) {
 		case "print":
 			_, err := os.Stdout.Write(skill.Content)
 			return err
+		case "refresh":
+			changed, err := refreshSkills(st)
+			for _, dir := range changed {
+				fmt.Println("left the prowl-findings skill in", dir, "as it is: you changed it")
+			}
+			return err
 		}
-		return fmt.Errorf("usage: prowl skill install [--agent claude|codex] [DIR] | prowl skill print")
+		return fmt.Errorf("usage: prowl skill install [--agent claude|codex] [DIR] | prowl skill print | prowl skill refresh")
 	}
 
 	c, err := gh.New()
@@ -242,6 +255,33 @@ func run(args []string) (err error) {
 		fmt.Print(usage)
 		return fmt.Errorf("unknown command %q", cmd)
 	}
+}
+
+// refreshOnce refreshes the skills on the first run of each version,
+// however prowl was updated: the prowl that ran an update is the older one,
+// with the older skill. It logs rather than prints, as prowl list --json
+// may be what runs first.
+func refreshOnce(st *store.Store) {
+	if !st.FirstTime("skills " + core.BuildVersion()) {
+		return
+	}
+	changed, err := refreshSkills(st)
+	if err != nil {
+		slog.Warn("refresh the prowl-findings skills failed", "err", err)
+	}
+	for _, dir := range changed {
+		slog.Info("left the prowl-findings skill as it is: you changed it", "dir", dir)
+	}
+}
+
+// refreshSkills writes this prowl's skill over each one an earlier prowl
+// wrote, and returns the dirs holding one you changed.
+func refreshSkills(st *store.Store) ([]string, error) {
+	recorded, err := st.SkillDirs()
+	if err != nil {
+		return nil, err
+	}
+	return skill.Refresh(skill.Dirs(recorded))
 }
 
 // listedPR is one line of prowl list, and one object of prowl list --json.
@@ -903,7 +943,11 @@ func uninstall(cfg config.Config, st *store.Store, args []string) error {
 	if err := parseNoArgs(fs, args); err != nil {
 		return err
 	}
-	f := core.FindFootprint(cfg, core.Executable(), purge)
+	skillDirs, err := st.SkillDirs()
+	if err != nil {
+		return err
+	}
+	f := core.FindFootprint(cfg, core.Executable(), skillDirs, purge)
 	if !yes && !term.IsTerminal(int(os.Stdin.Fd())) {
 		fmt.Print(tui.Uninstalling(cfg, f, false))
 		return errors.New("run prowl uninstall in a terminal to confirm, or pass --yes")

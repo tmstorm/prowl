@@ -77,9 +77,10 @@ A review still running is left out, with a note on stderr. With no finished revi
 ```sh
 prowl skill install [--agent claude|codex] [DIR]
 prowl skill print
+prowl skill refresh
 ```
 
-`install` writes the `prowl-findings` skill, which lets the agent in your checkout act on review findings when you ask it to. It goes to Claude Code's skills (`~/.claude/skills/prowl-findings`, following `CLAUDE_CONFIG_DIR`), or to Codex's with `--agent codex` (following `CODEX_HOME`), or to DIR. `print` shows it.
+`install` writes the `prowl-findings` skill, which lets the agent in your checkout act on review findings when you ask it to. It goes to Claude Code's skills (`~/.claude/skills/prowl-findings`, following `CLAUDE_CONFIG_DIR`), or to Codex's with `--agent codex` (following `CODEX_HOME`), or to DIR. `print` shows it. `refresh` writes this prowl's skill over one an earlier prowl wrote, in the agents' skills and in each DIR you install it to from this version on, and leaves one you changed. Each new version runs it the first time it starts, however prowl was updated.
 
 ## prowl edits
 
@@ -151,7 +152,7 @@ Installs the newest release over this prowl and prints what's new. A prowl from 
 prowl uninstall [--purge] [--yes]
 ```
 
-Lists what prowl put on this machine and asks before removing it: the background service, the review worktrees and `refs/prowl/*` refs it added to checkouts under `repo_roots`, the `prowl-findings` skill (only as this prowl writes it; a copy that differs stays, and it says so), the man pages the install script wrote, and the `prowl` binary. If a step fails, the binary stays so you can run it again to finish. On Windows the binary goes once prowl exits, and its folder comes off your PATH when nothing else is in it.
+Lists what prowl put on this machine and asks before removing it: the background service, the review worktrees and `refs/prowl/*` refs it added to checkouts under `repo_roots`, the `prowl-findings` skill, in the agents' skills and each DIR you install it to from this version on (only as a prowl release wrote it; a copy you changed stays, and it says so), the man pages the install script wrote, and the `prowl` binary. If a step fails, the binary stays so you can run it again to finish. On Windows the binary goes once prowl exits, and its folder comes off your PATH when nothing else is in it.
 
 - `--purge` also removes the config, the data (reviews, snoozes, caches) and the Slack token. Docker images for running tests stay; prowl prints the `docker rmi` that removes them.
 - `--yes` (`-y`) skips the question.

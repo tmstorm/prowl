@@ -43,6 +43,10 @@ func TestUninstall(t *testing.T) {
 	if _, err := skill.Install(skill.Dir("claude")); err != nil {
 		t.Fatal(err)
 	}
+	custom := filepath.Join(t.TempDir(), skill.Name)
+	if _, err := skill.Install(custom); err != nil {
+		t.Fatal(err)
+	}
 	edited := skill.Dir("codex")
 	_ = os.MkdirAll(edited, 0o755)
 	_ = os.WriteFile(filepath.Join(edited, "SKILL.md"), []byte("my own version"), 0o644)
@@ -81,9 +85,9 @@ func TestUninstall(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(modules, "x.go"), []byte("package x"), 0o444)
 	_ = os.Chmod(modules, 0o555)
 
-	f := core.FindFootprint(co.Config(), exe, true)
+	f := core.FindFootprint(co.Config(), exe, []string{custom}, true)
 	if f.Service != (runtime.GOOS == "linux") || !slices.Equal(f.Checkouts, []string{repo}) ||
-		!slices.Equal(f.Skills, []string{skill.Dir("claude")}) || !slices.Equal(f.Man, pages) || !slices.Equal(f.Kept, []string{edited}) || f.Binary != exe || f.Command != "" ||
+		!slices.Equal(f.Skills, []string{skill.Dir("claude"), custom}) || !slices.Equal(f.Man, pages) || !slices.Equal(f.Kept, []string{edited}) || f.Binary != exe || f.Command != "" ||
 		!slices.Equal(f.Dirs, []string{config.Dir(), config.DataDir()}) || !slices.Equal(f.Images, []string{"golang:1.27", "node:22"}) {
 		t.Fatalf("footprint: %+v", f)
 	}
@@ -96,7 +100,7 @@ func TestUninstall(t *testing.T) {
 	if len(out) > 0 || strings.Count(string(list), "\n") != 1 {
 		t.Errorf("prowl's refs or worktree left in the checkout:\n%s%s", out, list)
 	}
-	for _, gone := range append([]string{skill.Dir("claude"), exe, config.Dir(), config.DataDir(), unit}, pages...) {
+	for _, gone := range append([]string{skill.Dir("claude"), custom, exe, config.Dir(), config.DataDir(), unit}, pages...) {
 		if _, err := os.Stat(gone); err == nil {
 			t.Errorf("%s is still there", gone)
 		}
@@ -118,7 +122,7 @@ func TestUninstall(t *testing.T) {
 	}
 
 	if runtime.GOOS == "linux" {
-		f := core.FindFootprint(co.Config(), "/usr/bin/prowl", false)
+		f := core.FindFootprint(co.Config(), "/usr/bin/prowl", nil, false)
 		if f.Binary != "" || f.Command != "sudo pacman -R prowl-bin" || f.Dirs != nil {
 			t.Errorf("a package's prowl: %+v", f)
 		}
