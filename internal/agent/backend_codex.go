@@ -144,6 +144,9 @@ func (codexBackend) Review(ctx context.Context, t Turn) (*result, string, error)
 	} else {
 		args = append(args, codexServersOff("")...)
 	}
+	if t.System != "" {
+		args = append(args, "-c", "developer_instructions="+strconv.Quote(t.System))
+	}
 	model := t.Model
 	if model != "" {
 		args = append(args, "-m", model)

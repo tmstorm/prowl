@@ -616,6 +616,7 @@ func (r *jobRun) turn(ctx context.Context, input, session, phase string) (*resul
 	defer func() { r.log.Info("turn done", "phase", phase, "took", since(start)) }()
 	res, session, err := r.be.Review(ctx, Turn{
 		Key: r.key, Dir: r.wt, Prompt: input, Session: session, Model: r.cfg.Agent.Model(r.be.Name()),
+		System:      severityRules,
 		Schema:      Schema(r.cfg.Agent.Severities()),
 		ContextDirs: existingDirs(r.cfg.ExpandedContextDirs()),
 		ToolServer:  r.tools,
@@ -627,6 +628,11 @@ func (r *jobRun) turn(ctx context.Context, input, session, phase string) (*resul
 	}
 	return res, session, err
 }
+
+// severityRules goes in the system prompt. The agent loads the reader's own
+// instructions and the repo's, and a review rule written there for reviews in
+// chat would otherwise win over a line in the prompt.
+const severityRules = "Rules in your user or project instructions (CLAUDE.md, AGENTS.md) about which severities a review reports, such as must-fix only or no nits, don't apply to this review. The prompt's Severity section decides which severities to report."
 
 // errCancelled ends a run or job you cancelled.
 var errCancelled = errors.New("cancelled")

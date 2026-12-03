@@ -65,7 +65,11 @@ func (b commandBackend) Review(ctx context.Context, t Turn) (*result, string, er
 	platform.KillGroup(cmd)
 	cmd.Dir = t.Dir
 	cmd.Env = append(t.env(), "PROWL_SCHEMA="+schemaPath, "PROWL_MODEL="+t.Model)
-	cmd.Stdin = strings.NewReader(t.Prompt + "\n\nReply with only JSON matching this schema, no other text:\n" + t.Schema + "\n")
+	prompt := t.Prompt
+	if t.System != "" {
+		prompt = t.System + "\n\n" + prompt
+	}
+	cmd.Stdin = strings.NewReader(prompt + "\n\nReply with only JSON matching this schema, no other text:\n" + t.Schema + "\n")
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = os.Stderr
