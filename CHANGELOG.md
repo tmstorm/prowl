@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.1](https://github.com/tmstorm/prowl/compare/v0.10.0...v0.10.1) (2026-12-03)
+
+
+### Bug Fixes
+
+* **agent:** let the severity settings decide over your own review rules ([#112](https://github.com/tmstorm/prowl/issues/112)) ([d7eebb5](https://github.com/tmstorm/prowl/commit/d7eebb55888160c92c9492402f5732233b2ecc6d))
+
 ## [0.10.0](https://github.com/tmstorm/prowl/compare/v0.9.0...v0.10.0) (2026-12-02)
 
 
