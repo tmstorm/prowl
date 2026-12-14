@@ -121,8 +121,25 @@ echo '{"type":"result","session_id":"s-1","structured_output":`+review+`}'
 	if sid != "s-1" || model != "claude-test-1" || len(res.Findings) != 1 {
 		t.Fatalf("sid %q model %q review %+v", sid, model, res)
 	}
-	if args := read(filepath.Join(dir, "args")); !strings.Contains(args, "--resume\ns-0") || !strings.Contains(args, "--disallowedTools") || !strings.Contains(args, "--append-system-prompt\nsys\n") {
+	if args := read(filepath.Join(dir, "args")); !strings.Contains(args, "--resume\ns-0") || !strings.Contains(args, "ScheduleWakeup,CronCreate") || !strings.Contains(args, "--append-system-prompt\nsys\n") {
 		t.Errorf("claude args:\n%s", args)
+	}
+}
+
+// A turn after the review, such as a background subagent reporting back, ends
+// with a result that has no structured output. The review submitted before it
+// stands.
+func TestClaudeReviewKeepsReviewAfterLaterTurn(t *testing.T) {
+	fakeBin(t, "claude", `
+echo '{"type":"result","session_id":"s-1","structured_output":`+review+`}'
+echo '{"type":"result","session_id":"s-1","result":"Done, the review is in."}'
+`)
+	res, _, err := backend(t, "claude").Review(t.Context(), agent.Turn{Dir: t.TempDir(), Prompt: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(res.Findings) != 1 {
+		t.Fatalf("review %+v", res)
 	}
 }
 
