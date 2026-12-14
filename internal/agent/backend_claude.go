@@ -51,11 +51,13 @@ func (claudeBackend) Chat(t Turn) *exec.Cmd {
 // Claude settings load: a PR's .claude/settings.json could otherwise add
 // hooks and permissions that run on your machine during the review. No MCP
 // server loads either, so a tool your settings allow can't act on what a PR
-// says while nobody is watching.
+// says while nobody is watching. Nobody resumes an unattended review either,
+// so it can't schedule its own wakeup, which would hold the run open until it
+// fires.
 const (
 	claudeSettings   = "user"
 	claudeAllowed    = "Read,Grep,Glob,Skill,Bash(git diff:*),Bash(git log:*),Bash(git show:*),Bash(git blame:*),Bash(git range-diff:*),Bash(git status:*),Bash(git ls-files:*),Bash(git merge-base:*),Bash(gh pr view:*),Bash(gh pr diff:*),Bash(gh pr checks:*),Bash(gh repo view:*),Bash(gh release view:*)"
-	claudeDisallowed = "Edit,Write,NotebookEdit,WebFetch,WebSearch," +
+	claudeDisallowed = "Edit,Write,NotebookEdit,WebFetch,WebSearch,ScheduleWakeup,CronCreate," +
 		"Bash(git diff *--output*),Bash(git log *--output*),Bash(git show *--output*),Bash(git range-diff *--output*)"
 )
 
@@ -67,7 +69,9 @@ func claudeMCPConfig(toolServer []string) string {
 }
 
 // Review runs one `claude -p` turn. The prompt goes on stdin: --allowedTools
-// and friends are variadic and would swallow a positional prompt.
+// and friends are variadic and would swallow a positional prompt. A background
+// subagent reporting back starts another turn, and that turn's result carries
+// no structured output, so the last review submitted is the one kept.
 func (claudeBackend) Review(ctx context.Context, t Turn) (*result, string, error) {
 	args := []string{"-p", "--output-format", "stream-json", "--verbose", "--setting-sources", claudeSettings,
 		"--strict-mcp-config", "--json-schema", t.Schema,
@@ -126,7 +130,9 @@ func (claudeBackend) Review(ctx context.Context, t Turn) (*result, string, error
 			}
 		case "result":
 			sessionID = ev.SessionID
-			res = ev.StructuredOutput
+			if ev.StructuredOutput != nil {
+				res = ev.StructuredOutput
+			}
 			if ev.IsError {
 				errMsg = ev.Subtype + ": " + ev.Result
 			}
