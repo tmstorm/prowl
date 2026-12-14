@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.3](https://github.com/tmstorm/prowl/compare/v0.10.2...v0.10.3) (2026-12-14)
+
+
+### Bug Fixes
+
+* **agent:** keep a Claude review when a later turn ends without one ([#116](https://github.com/tmstorm/prowl/issues/116)) ([bd7735e](https://github.com/tmstorm/prowl/commit/bd7735ef8c0fd64520efbf5150773284bd1f8e01))
+
 ## [0.10.2](https://github.com/tmstorm/prowl/compare/v0.10.1...v0.10.2) (2026-12-14)
 
 
