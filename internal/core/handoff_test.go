@@ -51,3 +51,34 @@ func TestFindingsMarkdownNotes(t *testing.T) {
 		t.Errorf("the prompt doesn't say a note isn't a finding:\n%s", p)
 	}
 }
+
+// A reviewer's latest review can be of a commit the branch has moved past,
+// and revising it starts and finishes it after a review of the newest commit.
+// Its findings and note say which commit, unless a review of the newest
+// commit raised the same finding.
+func TestFindingsMarkdownOlderReview(t *testing.T) {
+	start := time.Date(2026, 12, 14, 10, 0, 0, 0, time.UTC)
+	runs := []*core.Review{
+		{ID: 2, Agent: "claude", Status: "done", HeadOid: "bbbbbbbbbb", StartedAt: start.Add(40 * time.Minute), FinishedAt: start.Add(46 * time.Minute), Findings: []core.Finding{
+			{Severity: "should-fix", Path: "a.go", Line: 10, Title: "both raised"},
+		}},
+		{ID: 1, Agent: "claude", Profile: "adversarial", Status: "done", HeadOid: "aaaaaaaaaa", StartedAt: start.Add(60 * time.Minute), FinishedAt: start.Add(70 * time.Minute), Findings: []core.Finding{
+			{Severity: "nit", Path: "main.go", Line: 398, Title: "only the old review"},
+			{Severity: "nit", Path: "a.go", Line: 11, Title: "same as the newest"},
+		}},
+	}
+	notes := map[string][]core.Note{"claude:adversarial": {{Who: "agent", Text: "I reviewed an old diff."}}}
+	md := core.FindingsMarkdown(runs, notes, "local:o/api@main", "", false)
+	for _, want := range []string{
+		"Reviewed at commit bbbbbbb on 2026-12-14 10:46.",
+		"`main.go:398`\n\nClaude · adversarial raised this at commit aaaaaaa on 2026-12-14 11:10, before the newest review",
+		"## Note from Claude · adversarial, at commit aaaaaaa on 2026-12-14 11:10",
+	} {
+		if !strings.Contains(md, want) {
+			t.Errorf("missing %q in:\n%s", want, md)
+		}
+	}
+	if n := strings.Count(md, "raised this at commit"); n != 1 {
+		t.Errorf("%d findings marked as from an older commit, want 1:\n%s", n, md)
+	}
+}

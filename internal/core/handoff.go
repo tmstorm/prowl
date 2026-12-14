@@ -2,6 +2,7 @@ package core
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/tmstorm/prowl/internal/gh"
@@ -55,24 +56,24 @@ func Combine(runs []*Review, all bool) []Finding {
 // FindingsMarkdown renders the current reviews' findings, combined, for
 // another agent (or a person) to act on, then each reviewer's notes from
 // notes (by reviewer, as Notes returns them): what it held back or
-// couldn't check. Excluded findings are left out unless all is set.
+// couldn't check. Excluded findings are left out unless all is set. A
+// finding or note from a review of an older commit than the newest review
+// says so, since a reviewer's latest review can trail the branch by weeks.
+// The newest review is the last one made: a slow review of an older commit
+// can finish last, and revising one starts it again on the same commit.
 func FindingsMarkdown(runs []*Review, notes map[string][]Note, key, currentHead string, all bool) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "# Review findings for %s\n\n", key)
 	var at *Review
 	for _, r := range runs {
 		if r.Finished() {
-			if at == nil || r.FinishedAt.After(at.FinishedAt) {
+			if at == nil || r.ID > at.ID {
 				at = r
 			}
 		}
 	}
 	if at != nil {
-		fmt.Fprintf(&b, "Reviewed at commit %s", gh.Short(at.HeadOid))
-		if !at.FinishedAt.IsZero() {
-			fmt.Fprintf(&b, " on %s", at.FinishedAt.Format("2006-01-02 15:04"))
-		}
-		b.WriteString(".")
+		fmt.Fprintf(&b, "Reviewed at commit %s.", reviewedAt(at))
 		if currentHead != "" && at.HeadOid != "" && currentHead != at.HeadOid {
 			b.WriteString(" The branch has moved since, so some findings may already be fixed.")
 		}
@@ -86,6 +87,9 @@ func FindingsMarkdown(runs []*Review, notes map[string][]Note, key, currentHead 
 			loc = fmt.Sprintf("`%s:%d`", f.Path, f.Line)
 		}
 		fmt.Fprintf(&b, "## %d. %s: %s\n\n%s\n\n", n, f.Severity, f.Title, loc)
+		if r := olderReview(runs, f, at); r != nil {
+			fmt.Fprintf(&b, "%s raised this at commit %s, before the newest review, so check it still applies.\n\n", ReviewerTitle(r.Reviewer()), reviewedAt(r))
+		}
 		b.WriteString(strings.TrimSpace(f.Body) + "\n")
 		if f.Rule != "" {
 			fmt.Fprintf(&b, "\nRule: %s\n", f.Rule)
@@ -108,9 +112,44 @@ func FindingsMarkdown(runs []*Review, notes map[string][]Note, key, currentHead 
 		if len(said) == 0 {
 			continue
 		}
-		fmt.Fprintf(&b, "\n## Note from %s\n\n%s\n", ReviewerTitle(r.Reviewer()), strings.Join(said, "\n\n"))
+		from := ReviewerTitle(r.Reviewer())
+		if older(r, at) {
+			from += ", at commit " + reviewedAt(r)
+		}
+		fmt.Fprintf(&b, "\n## Note from %s\n\n%s\n", from, strings.Join(said, "\n\n"))
 	}
 	return b.String()
+}
+
+// reviewedAt names the commit r reviewed, and when: "3d6b05e on 2026-12-02 05:08".
+func reviewedAt(r *Review) string {
+	if r.FinishedAt.IsZero() {
+		return gh.Short(r.HeadOid)
+	}
+	return gh.Short(r.HeadOid) + " on " + r.FinishedAt.Format("2006-01-02 15:04")
+}
+
+// older reports whether r reviewed another commit than the newest review, at.
+func older(r, at *Review) bool {
+	return at != nil && r.HeadOid != "" && at.HeadOid != "" && r.HeadOid != at.HeadOid
+}
+
+// olderReview is the review of an older commit that raised f, or nil when a
+// review of the newest review's commit raised it too.
+func olderReview(runs []*Review, f Finding, at *Review) *Review {
+	var from *Review
+	for _, r := range runs {
+		if !r.Finished() || !slices.ContainsFunc(r.Findings, func(g Finding) bool { return Agree(f, g) }) {
+			continue
+		}
+		if !older(r, at) {
+			return nil
+		}
+		if from == nil {
+			from = r
+		}
+	}
+	return from
 }
 
 // HandoffPrompt asks a coding agent in the author's checkout to deal with the
