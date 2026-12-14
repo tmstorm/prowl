@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.10.2](https://github.com/tmstorm/prowl/compare/v0.10.1...v0.10.2) (2026-12-14)
+
+
+### Bug Fixes
+
+* **core:** say when a finding comes from a review of an older commit ([#114](https://github.com/tmstorm/prowl/issues/114)) ([8febb3d](https://github.com/tmstorm/prowl/commit/8febb3d76f702d2f203224427f3c03fcba603b80))
+
 ## [0.10.1](https://github.com/tmstorm/prowl/compare/v0.10.0...v0.10.1) (2026-12-03)
 
 
