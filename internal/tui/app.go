@@ -127,23 +127,25 @@ type Model struct {
 	searchBack   bool
 	searchInput  textinput.Model
 
-	popup     popup
-	confirm   *confirm
-	chats     map[string]*chatSession
-	repoFocus string          // show only this repo (owner/name)
-	collapsed map[string]bool // folded inbox sections, by groupID
-	started   time.Time       // the owl wakes up from here
-	synced    bool            // a sync finished this session; the first one's changes are on screen, not notified
-	news      string          // news about prowl's own updates under the legend
-	tip       string          // a one-time onboarding tip under the legend, for this session
-	tipTopic  string          // what tip is about, e.g. "slack names"
-	exe       string          // the running prowl's path, for updates
-	restart   bool            // quit to start the prowl <leader>U installed
-	waking    bool            // the first sync runs and you haven't touched anything: the PR pane shows the owl
-	title     string          // the terminal tab title last set
-	orgRepos  []string        // every repo in your orgs (owner/name), for <leader>fr
-	sticky    string          // the selected PR, kept visible after a sync moved it out of the tab
-	fullPR    bool            // focus mode: the PR pane takes the full width
+	popup       popup
+	confirm     *confirm
+	chats       map[string]*chatSession
+	repoFocus   string          // show only this repo (owner/name)
+	authorFocus string          // show only this author's PRs (login)
+	collapsed   map[string]bool // folded inbox sections, by groupID
+	started     time.Time       // the owl wakes up from here
+	synced      bool            // a sync finished this session; the first one's changes are on screen, not notified
+	news        string          // news about prowl's own updates under the legend
+	tip         string          // a one-time onboarding tip under the legend, for this session
+	tipTopic    string          // what tip is about, e.g. "slack names"
+	exe         string          // the running prowl's path, for updates
+	restart     bool            // quit to start the prowl <leader>U installed
+	waking      bool            // the first sync runs and you haven't touched anything: the PR pane shows the owl
+	title       string          // the terminal tab title last set
+	orgRepos    []string        // every repo in your orgs (owner/name), for <leader>fr
+	orgMembers  []string        // every member of your orgs (login), for <leader>fa
+	sticky      string          // the selected PR, kept visible after a sync moved it out of the tab
+	fullPR      bool            // focus mode: the PR pane takes the full width
 
 	// mouse: where the popup and the leader menu's entries were last drawn
 	popX, popY, popW, popH int
@@ -223,7 +225,7 @@ type submittedMsg struct {
 }
 
 func (m *Model) Init() tea.Cmd {
-	return tea.Batch(m.refresh(), m.listen(), m.setTitle(), m.loadOrgRepos())
+	return tea.Batch(m.refresh(), m.listen(), m.setTitle(), m.loadOrg())
 }
 
 func (m *Model) refresh() tea.Cmd {
@@ -405,13 +407,19 @@ func (m *Model) setTitle() tea.Cmd {
 
 type orgReposMsg struct{ repos []string }
 
-// loadOrgRepos lists every repo in your orgs for the repo picker.
-func (m *Model) loadOrgRepos() tea.Cmd {
+type orgMembersMsg struct{ members []string }
+
+// loadOrg lists every repo and member of your orgs for the repo and author
+// pickers.
+func (m *Model) loadOrg() tea.Cmd {
 	if len(m.cfg.Orgs) == 0 {
 		return nil
 	}
 	co := m.core
-	return func() tea.Msg { return orgReposMsg{co.OrgRepos(context.Background())} }
+	return tea.Batch(
+		func() tea.Msg { return orgReposMsg{co.OrgRepos(context.Background())} },
+		func() tea.Msg { return orgMembersMsg{co.OrgMembers(context.Background())} },
+	)
 }
 
 type claimedMsg struct {
@@ -571,6 +579,10 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case orgReposMsg:
 		m.orgRepos = msg.repos
+		return m, nil
+
+	case orgMembersMsg:
+		m.orgMembers = msg.members
 		return m, nil
 
 	case upgradeMsg:
@@ -767,10 +779,7 @@ func (m *Model) visibleItem(it core.PR) bool {
 	if _, sn := m.snoozed[it.Key]; sn && !m.showSnoozed {
 		return false
 	}
-	if m.repoFocus != "" && it.Repo != m.repoFocus {
-		return false
-	}
-	if m.typeFocus != "" && titleType(it.Title) != m.typeFocus {
+	if !m.inFocus(it) {
 		return false
 	}
 	switch m.filter {
@@ -786,17 +795,29 @@ func (m *Model) visibleItem(it core.PR) bool {
 	return true
 }
 
-// tabCount is a tab's count, as "focused/total" while a repo or type is in
-// focus so the narrower count can't pass for the whole inbox.
+// inFocus is true for PRs in every repo, author and type in focus.
+func (m *Model) inFocus(it core.PR) bool {
+	return (m.repoFocus == "" || it.Repo == m.repoFocus) &&
+		(m.authorFocus == "" || it.Author == m.authorFocus) &&
+		(m.typeFocus == "" || titleType(it.Title) == m.typeFocus)
+}
+
+// focused is true while anything narrows the inbox.
+func (m *Model) focused() bool {
+	return m.repoFocus != "" || m.authorFocus != "" || m.typeFocus != ""
+}
+
+// tabCount is a tab's count, as "focused/total" while anything is in focus
+// so the narrower count can't pass for the whole inbox.
 func (m *Model) tabCount(f filter) string {
 	n := m.filterCount(f)
-	if m.repoFocus == "" && m.typeFocus == "" {
+	if !m.focused() {
 		return strconv.Itoa(n)
 	}
-	repo, typ := m.repoFocus, m.typeFocus
-	m.repoFocus, m.typeFocus = "", ""
+	repo, author, typ := m.repoFocus, m.authorFocus, m.typeFocus
+	m.repoFocus, m.authorFocus, m.typeFocus = "", "", ""
 	total := m.filterCount(f)
-	m.repoFocus, m.typeFocus = repo, typ
+	m.repoFocus, m.authorFocus, m.typeFocus = repo, author, typ
 	return fmt.Sprintf("%d/%d", n, total)
 }
 
@@ -1242,8 +1263,8 @@ func (m *Model) normal(key string) tea.Cmd {
 			m.layoutNavs()
 			return nil
 		}
-		if key == "esc" && (m.repoFocus != "" || m.typeFocus != "") {
-			m.repoFocus, m.typeFocus = "", ""
+		if key == "esc" && m.focused() {
+			m.repoFocus, m.authorFocus, m.typeFocus = "", "", ""
 			m.core.Unpeek()
 			m.rebuildRows()
 			m.info("showing everything")
@@ -1344,6 +1365,7 @@ var agentKeys = []leaderKey{
 var findKeys = []leaderKey{
 	{cat: "Find", key: "f", desc: "find PR"},
 	{cat: "Focus", key: "r", desc: "one repo"},
+	{cat: "Focus", key: "a", desc: "one author"},
 	{cat: "Focus", key: "t", desc: "one commit type"},
 }
 
@@ -1554,6 +1576,8 @@ func (m *Model) findAction(key string) tea.Cmd {
 		m.popup = newFinder(m)
 	case "r":
 		m.popup = newRepoPicker(m)
+	case "a":
+		m.popup = newAuthorPicker(m)
 	case "t":
 		m.popup = newTypePicker(m)
 	default:

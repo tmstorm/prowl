@@ -151,13 +151,10 @@ func (m *Model) listPane(l layout, x int) string {
 	if m.loading && len(m.items) > 0 {
 		lead += spinner(m) + " "
 	}
-	if m.repoFocus != "" {
-		lead += repoLabel(m.repoFocus) + " "
+	for _, l := range m.focusLabels() {
+		lead += l + " "
 	}
-	if m.typeFocus != "" {
-		lead += typeStyle(m.typeFocus).Bold(true).Render(m.typeFocus) + " "
-	}
-	if m.repoFocus != "" || m.typeFocus != "" {
+	if m.focused() {
 		lead += sBorder.Render("│")
 	}
 
@@ -623,15 +620,24 @@ func (m *Model) windowTitle() string {
 	return "prowl"
 }
 
-// repoSummary is the summary line while one repo is in focus: where each of
-// its open PRs stands, for draining a repo before a release.
-func (m *Model) repoSummary(w int) string {
-	var open, need, unclaimed, waiting, approved, drafts int
+// focusSummary is the summary line while a repo or an author is in focus:
+// where each of their open PRs stands, for draining a repo before a release
+// or unblocking an author.
+func (m *Model) focusSummary(w int) string {
+	var open, need, unclaimed, waiting, reviewing, approved, drafts, failing, conflicts int
 	for _, it := range m.items {
-		if it.Repo != m.repoFocus {
+		if !m.inFocus(it) {
 			continue
 		}
 		open++
+		if !it.Draft {
+			if it.CI == "FAILURE" || it.CI == "ERROR" {
+				failing++
+			}
+			if it.Mergeable == "CONFLICTING" {
+				conflicts++
+			}
+		}
 		switch {
 		case it.Draft:
 			drafts++
@@ -643,9 +649,11 @@ func (m *Model) repoSummary(w int) string {
 			approved++
 		case it.Bucket == core.WaitingOnAuthor || it.ReviewDecision == "CHANGES_REQUESTED":
 			waiting++
+		case it.Bucket == core.Watching:
+			reviewing++
 		}
 	}
-	parts := []string{repoLabel(m.repoFocus), fmt.Sprintf("%d open", open)}
+	parts := []string{strings.Join(m.focusLabels(), " "), fmt.Sprintf("%d open", open)}
 	add := func(n int, label string, st lipgloss.Style) {
 		if n > 0 {
 			parts = append(parts, st.Render(fmt.Sprintf("%d %s", n, label)))
@@ -653,13 +661,32 @@ func (m *Model) repoSummary(w int) string {
 	}
 	add(need, "need you", sRed.Bold(true))
 	add(unclaimed, "unclaimed", sOrange)
+	add(failing, "failing CI", sRed)
+	add(conflicts, "conflicting", sYellow)
+	add(reviewing, "with reviewers", sDim)
 	add(waiting, "waiting on author", sDim)
 	add(approved, "approved, not merged", sGreen)
 	add(drafts, "draft", sDim)
-	if !m.watching(m.repoFocus) {
+	if m.repoFocus != "" && !m.watching(m.repoFocus) {
 		parts = append(parts, sDim.Render(leader+"w keeps watching it"))
 	}
 	return fit(" "+strings.Join(parts, sDim.Render(" · ")), w)
+}
+
+// focusLabels are the repo, author and type in focus, as the header shows
+// them.
+func (m *Model) focusLabels() []string {
+	var out []string
+	if m.repoFocus != "" {
+		out = append(out, repoLabel(m.repoFocus))
+	}
+	if m.authorFocus != "" {
+		out = append(out, sBold.Render("@"+m.authorFocus))
+	}
+	if m.typeFocus != "" {
+		out = append(out, typeStyle(m.typeFocus).Bold(true).Render(m.typeFocus))
+	}
+	return out
 }
 
 // watching is true when every open PR of the repo (owner/name) is fetched.
@@ -677,8 +704,8 @@ func repoLabel(repo string) string {
 // summaryLine is the triage line above the inbox: what needs you, how long
 // the oldest has waited, and trouble on your own PRs.
 func (m *Model) summaryLine(w int) string {
-	if m.repoFocus != "" {
-		return m.repoSummary(w)
+	if m.repoFocus != "" || m.authorFocus != "" {
+		return m.focusSummary(w)
 	}
 	need, oldest := m.needs()
 	var failing, conflicts int
@@ -1317,7 +1344,7 @@ func centerBlock(s string, w, bw int) string {
 func (m *Model) emptyInbox(w, h int) []string {
 	msg, sub := "nothing here", ""
 	switch {
-	case m.repoFocus != "" || m.typeFocus != "":
+	case m.focused():
 		msg, sub = "nothing here", "esc shows everything"
 	case len(m.items) == 0:
 		msg, sub = "no open pull requests", "prowl is resting until there are some"

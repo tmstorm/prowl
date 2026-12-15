@@ -742,15 +742,16 @@ func (c *Client) SuggestedReviewers(ctx context.Context, repo string, number int
 	return out, nil
 }
 
-// RepoPRs fetches every open PR in repo (owner/name).
-func (c *Client) RepoPRs(ctx context.Context, repo string) ([]PR, error) {
-	ids, err := c.search(ctx, "is:open is:pr archived:false repo:"+repo, searchLimit)
+// SearchPRs fetches every open PR a search filter finds, such as
+// "repo:o/api" or "org:o author:alice".
+func (c *Client) SearchPRs(ctx context.Context, filter string) ([]PR, error) {
+	ids, err := c.search(ctx, "is:open is:pr archived:false "+filter, searchLimit)
 	if err != nil {
-		return nil, fmt.Errorf("fetch %s: %w", repo, err)
+		return nil, fmt.Errorf("fetch %s: %w", filter, err)
 	}
 	prs, err := c.loadPRs(ctx, ids)
 	if err != nil {
-		return nil, fmt.Errorf("fetch %s: %w", repo, err)
+		return nil, fmt.Errorf("fetch %s: %w", filter, err)
 	}
 	return prs, nil
 }

@@ -554,7 +554,7 @@ func (p *helpPopup) view(m *Model) string {
 // ---- repo picker (telescope-ish)
 
 type repoPicker struct {
-	kind    string // "repo" or "type"
+	kind    string // "repo", "author" or "type"
 	input   filterInput
 	all     []repoCount
 	results []repoCount
@@ -596,8 +596,46 @@ func newRepoPicker(m *Model) *repoPicker {
 		}
 		p.all = append(p.all, *c)
 	}
-	sort.Slice(p.all, func(i, j int) bool {
-		a, b := p.all[i], p.all[j]
+	byNeed(p.all)
+	p.filter()
+	return p
+}
+
+// newAuthorPicker lists the authors in the inbox and the members of your
+// orgs.
+func newAuthorPicker(m *Model) *repoPicker {
+	counts := map[string]*repoCount{}
+	for _, it := range m.items {
+		if it.Author == "" || it.Local() {
+			continue
+		}
+		if counts[it.Author] == nil {
+			counts[it.Author] = &repoCount{name: it.Author}
+		}
+		counts[it.Author].total++
+		if it.Bucket.NeedsMe() {
+			counts[it.Author].needsMe++
+		}
+	}
+	for _, login := range m.orgMembers {
+		if counts[login] == nil {
+			counts[login] = &repoCount{name: login}
+		}
+	}
+	p := &repoPicker{kind: "author", input: newFilterInput("author", 50)}
+	for _, c := range counts {
+		p.all = append(p.all, *c)
+	}
+	byNeed(p.all)
+	p.filter()
+	return p
+}
+
+// byNeed sorts the most PRs needing you first, then those with open PRs,
+// then by name.
+func byNeed(all []repoCount) {
+	sort.Slice(all, func(i, j int) bool {
+		a, b := all[i], all[j]
 		switch {
 		case a.needsMe != b.needsMe:
 			return a.needsMe > b.needsMe
@@ -606,8 +644,6 @@ func newRepoPicker(m *Model) *repoPicker {
 		}
 		return a.name < b.name
 	})
-	p.filter()
-	return p
 }
 
 func (p *repoPicker) mode() mode { return modeInsert }
@@ -638,21 +674,27 @@ func (p *repoPicker) update(m *Model, k tea.KeyMsg) tea.Cmd {
 		pick := p.results[p.cur]
 		name := pick.name
 		var fetch tea.Cmd
-		if p.kind == "type" {
+		switch p.kind {
+		case "type":
 			m.typeFocus = name
-		} else {
+		case "author":
+			m.authorFocus = name
+			m.core.PeekAuthor(name)
+			fetch = m.refresh()
+		default:
 			m.repoFocus = pick.nwo
 			if !m.watching(pick.nwo) {
-				m.core.Peek(pick.nwo)
+				m.core.PeekRepo(pick.nwo)
 				fetch = m.refresh()
 			}
 		}
-		m.filter = fAll
 		m.focus = fList
-		m.rebuildRows()
-		m.list.first()
+		m.setFilter(fAll)
 		m.info("showing only " + name + " · esc shows everything")
-		if fetch != nil {
+		switch {
+		case fetch != nil && p.kind == "author":
+			m.info("fetching every open PR by " + name + " · esc shows everything")
+		case fetch != nil:
 			m.info("fetching every open PR in " + name + " · esc shows everything")
 		}
 		return tea.Batch(m.schedulePreview(), fetch)
@@ -674,8 +716,11 @@ func (p *repoPicker) view(m *Model) string {
 			prs = "  1 PR "
 		}
 		nameS := repoColor(c.name).Render(c.name)
-		if p.kind == "type" {
+		switch p.kind {
+		case "type":
 			nameS = typeStyle(c.name).Render(c.name)
+		case "author":
+			nameS = c.name
 		}
 		row := " " + fit(nameS, 30) + sDim.Render(prs)
 		if c.needsMe > 0 {
@@ -689,10 +734,7 @@ func (p *repoPicker) view(m *Model) string {
 	}
 	body := p.input.View() + "\n" + sBorder.Render(strings.Repeat("─", w-4)) + "\n" + strings.Join(rows, "\n") +
 		"\n\n" + sDim.Render("enter focus · esc in the inbox shows all again")
-	title := "Focus repo"
-	if p.kind == "type" {
-		title = "Focus commit type"
-	}
+	title := map[string]string{"repo": "Focus repo", "author": "Focus author", "type": "Focus commit type"}[p.kind]
 	return popBox(title, body, w, pal.Accent)
 }
 

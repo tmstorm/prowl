@@ -178,6 +178,39 @@ func TestFocusAnyRepo(t *testing.T) {
 	a.want("fix: one")
 }
 
+// <space>fa lists the authors in the inbox and your orgs' members. Focusing
+// one fetches every open PR they have in your orgs, the ones you aren't on
+// included, with a summary of where they stand. It combines with a repo
+// focus, and esc stops it.
+func TestFocusAuthor(t *testing.T) {
+	release := pr("infra", 5, "chore: release", "alice")
+	release.Mergeable = "CONFLICTING"
+	login := requested(pr("web", 6, "feat: login", "alice"), "carol")
+	elsewhere := pr("lib", 7, "fix: outside your orgs", "alice")
+	elsewhere.Repository.NameWithOwner = "x/lib"
+	a := newApp(t, &fakeGitHub{PRs: []gh.PR{needsReview("api", 1, "fix: one"), requested(pr("api", 3, "fix: bobs", "bob"), "me")},
+		Others: []gh.PR{release, login, elsewhere}, Members: []gh.Person{{Login: "dave"}}},
+		func(c *config.Config) { c.Orgs = []string{"o"} })
+	a.resize(260, 40)
+	a.wantNot("chore: release")
+	a.keys("space", "f", "a")
+	a.want("Focus author", "alice", "bob", "dave")
+	a.paste("alice")
+	a.keys("enter")
+	a.want("chore: release", "feat: login", "fix: one", "UNCLAIMED",
+		"@alice · 3 open · 1 need you · 1 unclaimed · 1 conflicting · 1 with reviewers")
+	a.wantNot("fix: bobs", "fix: outside your orgs")
+	a.keys("space", "f", "r")
+	a.paste("infra")
+	a.keys("enter")
+	a.want("chore: release", "infra @alice · 1 open")
+	if l := a.list(); strings.Contains(l, "feat: login") || strings.Contains(l, "fix: one") {
+		t.Fatalf("infra and alice together list only infra#5:\n%s", l)
+	}
+	a.keys("esc")
+	a.want("fix: bobs")
+}
+
 // A fork and its upstream share a name: the repo picker tells them apart,
 // focusing one shows only its PRs, and api#N is ambiguous between them.
 func TestForkAndUpstream(t *testing.T) {

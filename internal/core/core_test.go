@@ -98,13 +98,52 @@ func TestOpenByLink(t *testing.T) {
 // Peeking at a repo brings in every open PR in it until Unpeek.
 func TestPeek(t *testing.T) {
 	co, _ := newCore(t, &ghtest.GitHub{Others: []gh.PR{ghtest.PR("infra", 5, "chore: release", "bob")}})
-	co.Peek("o/infra")
+	co.PeekRepo("o/infra")
 	if it, ok := find(refresh(t, co), "o/infra#5"); !ok || it.Bucket != core.Unclaimed {
 		t.Fatalf("want the peeked repo's PR as unclaimed, got %+v", it)
+	}
+	if err := co.RefreshPR(t.Context(), "o/infra#5"); err != nil {
+		t.Fatal(err)
+	}
+	if it, _ := find(co.Inbox(), "o/infra#5"); it.Bucket != core.Unclaimed {
+		t.Fatalf("want the peeked PR unclaimed after it refreshed, got %v", it.Bucket)
 	}
 	co.Unpeek()
 	if _, ok := find(refresh(t, co), "o/infra#5"); ok {
 		t.Fatal("the PR stayed after Unpeek")
+	}
+}
+
+// Without orgs, an author peek searches the owners of the repos in your
+// inbox, not all of GitHub.
+func TestPeekAuthorWithoutOrgs(t *testing.T) {
+	mine := ghtest.Requested(ghtest.PR("api", 1, "fix: one", "alice"), "me")
+	inOrg := ghtest.PR("web", 3, "feat: in your org", "alice")
+	elsewhere := ghtest.PR("lib", 9, "fix: elsewhere", "alice")
+	elsewhere.Repository.NameWithOwner = "x/lib"
+	co, _ := newCore(t, &ghtest.GitHub{PRs: []gh.PR{mine}, Others: []gh.PR{inOrg, elsewhere}})
+	refresh(t, co)
+	co.PeekAuthor("alice")
+	in := refresh(t, co)
+	if _, ok := find(in, "o/web#3"); !ok {
+		t.Fatal("the author's PR in an inbox owner's repo isn't in the inbox")
+	}
+	if _, ok := find(in, "x/lib#9"); ok {
+		t.Fatal("the author peek searched past the inbox's owners")
+	}
+}
+
+// Peeking at an app finds its PRs the way GitHub searches for an app,
+// author:app/<name>.
+func TestPeekAuthorApp(t *testing.T) {
+	bump := ghtest.Requested(ghtest.PR("api", 1, "chore: bump x", "dependabot"), "me")
+	other := ghtest.PR("web", 9, "chore: bump y", "dependabot")
+	bump.Author.Typename, other.Author.Typename = "Bot", "Bot"
+	co, _ := newCore(t, &ghtest.GitHub{PRs: []gh.PR{bump}, Others: []gh.PR{other}})
+	refresh(t, co)
+	co.PeekAuthor("dependabot")
+	if _, ok := find(refresh(t, co), "o/web#9"); !ok {
+		t.Fatal("the app's other PR isn't in the inbox")
 	}
 }
 
@@ -1248,7 +1287,7 @@ func TestPeekStaysOnScreen(t *testing.T) {
 		Others: []gh.PR{ghtest.PR("web", 9, "feat: elsewhere", "bob")}}
 	co, st := newCore(t, fake)
 	refresh(t, co)
-	co.Peek("o/web")
+	co.PeekRepo("o/web")
 	changes, err := co.Refresh(t.Context())
 	if err != nil {
 		t.Fatal(err)

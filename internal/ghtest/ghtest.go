@@ -200,12 +200,8 @@ func (f *GitHub) graphql(q string, v map[string]any) any {
 		}
 		query, _ := v["q"].(string)
 		var nodes []gh.PR
-		_, repo, inRepo := strings.Cut(query, "repo:")
 		for _, pr := range append(append([]gh.PR{}, f.PRs...), f.Others...) {
-			switch {
-			case inRepo && pr.Repository.NameWithOwner == repo:
-				nodes = append(nodes, pr)
-			case !inRepo && strings.Contains(query, "involves:@me") && slices.ContainsFunc(f.PRs, func(p gh.PR) bool { return p.ID == pr.ID }):
+			if searchFinds(query, pr, slices.ContainsFunc(f.PRs, func(p gh.PR) bool { return p.ID == pr.ID })) {
 				nodes = append(nodes, pr)
 			}
 		}
@@ -248,6 +244,39 @@ func (f *GitHub) graphql(q string, v map[string]any) any {
 		return map[string]any{"repository": map[string]any{"pullRequest": nil}}
 	}
 	return map[string]any{}
+}
+
+// searchFinds is whether a PR search finds pr. It knows the qualifiers prowl
+// sends: involves:@me finds only the PRs in PRs (mine), and repo:, org:,
+// user: and author: narrow the rest. An app is author:app/<login>, as on
+// GitHub.
+func searchFinds(query string, pr gh.PR, mine bool) bool {
+	owner, _, _ := strings.Cut(pr.Repository.NameWithOwner, "/")
+	narrowed := false
+	for f := range strings.FieldsSeq(query) {
+		k, v, _ := strings.Cut(f, ":")
+		switch k {
+		case "repo":
+			narrowed = true
+			if pr.Repository.NameWithOwner != v {
+				return false
+			}
+		case "org", "user":
+			if owner != v {
+				return false
+			}
+		case "author":
+			narrowed = true
+			login := pr.Author.Name()
+			if pr.Author.Typename == "Bot" {
+				login = "app/" + login
+			}
+			if login != v {
+				return false
+			}
+		}
+	}
+	return narrowed || mine && strings.Contains(query, "involves:@me")
 }
 
 // PR builds an open PR in owner o.
