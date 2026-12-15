@@ -55,7 +55,7 @@ Anything that posts to GitHub sits behind the leader key, written `<leader>` in 
 | `<leader>c` | AI reviews (see [Agent keys](#agent-keys)) |
 | `<leader>p` | post the AI review |
 | `<leader>l` | accounts and logins (see [The accounts list](#the-accounts-list)) |
-| `<leader>fr`, `<leader>fa`, `<leader>ft` | focus one repo, one author or one commit type; `<leader>ff` finds a PR |
+| `<leader>fr`, `<leader>fa`, `<leader>fm`, `<leader>ft` | focus one repo, author, milestone or commit type; `<leader>ff` finds a PR |
 | `<leader>g` | group by status or by repo |
 | `<leader>s`, `<leader>S`, `<leader>z` | snooze, unsnooze, show or hide snoozed PRs |
 | `<leader>w` | watch or unwatch the PR's repo |
@@ -74,7 +74,7 @@ The owl at the left of the statusline is a status you can read from anywhere: `(
 
 `2`–`6` or `tab` pick a tab. Inside a tab, PRs are grouped into sections by bucket, which fold: `za` on any PR folds its section down to the header (`▸ NEEDS REVIEW 10`), `zM`/`zR` fold or open them all, and `enter` or a click on a folded header opens it.
 
-`<leader>fr` lists every repo in your orgs to focus one, `<leader>fa` lists the authors in your inbox and your orgs' members, and `<leader>ft` focuses a commit type; `esc` in the inbox clears them all. `ctrl+p` takes a link to a PR that isn't in your inbox. `<leader>s` snoozes the PR for 1 hour, 4 hours, 1 day or 1 week (`1`–`4`, or move and `enter`), `<leader>z` shows snoozed PRs marked `z`, or hides them again, and `<leader>S` on one brings it back now. See [The inbox](inbox.md).
+`<leader>fr` lists every repo in your orgs to focus one, `<leader>fa` lists the authors in your inbox and your orgs' members, `<leader>fm` lists the open milestones in your orgs, and `<leader>ft` focuses a commit type; `esc` in the inbox clears them all. `ctrl+p` takes a link to a PR that isn't in your inbox. `<leader>s` snoozes the PR for 1 hour, 4 hours, 1 day or 1 week (`1`–`4`, or move and `enter`), `<leader>z` shows snoozed PRs marked `z`, or hides them again, and `<leader>S` on one brings it back now. See [The inbox](inbox.md).
 
 ## The PR pane
 

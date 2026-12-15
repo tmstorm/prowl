@@ -620,9 +620,9 @@ func (m *Model) windowTitle() string {
 	return "prowl"
 }
 
-// focusSummary is the summary line while a repo or an author is in focus:
-// where each of their open PRs stands, for draining a repo before a release
-// or unblocking an author.
+// focusSummary is the summary line while a repo, an author or a milestone
+// is in focus: where each of their open PRs stands, for draining a repo
+// before a release, unblocking an author or getting a milestone done.
 func (m *Model) focusSummary(w int) string {
 	var open, need, unclaimed, waiting, reviewing, approved, drafts, failing, conflicts int
 	for _, it := range m.items {
@@ -673,8 +673,8 @@ func (m *Model) focusSummary(w int) string {
 	return fit(" "+strings.Join(parts, sDim.Render(" · ")), w)
 }
 
-// focusLabels are the repo, author and type in focus, as the header shows
-// them.
+// focusLabels are the repo, author, milestone and type in focus, as the
+// header shows them.
 func (m *Model) focusLabels() []string {
 	var out []string
 	if m.repoFocus != "" {
@@ -683,10 +683,22 @@ func (m *Model) focusLabels() []string {
 	if m.authorFocus != "" {
 		out = append(out, sBold.Render("@"+m.authorFocus))
 	}
+	if ms := m.milestoneFocus; ms.Title != "" {
+		l := sBlue.Bold(true).Render(ms.Title)
+		if !ms.Due.IsZero() {
+			l += sDim.Render(" (" + dueText(ms.Due) + ")")
+		}
+		out = append(out, l)
+	}
 	if m.typeFocus != "" {
 		out = append(out, typeStyle(m.typeFocus).Bold(true).Render(m.typeFocus))
 	}
 	return out
+}
+
+// dueText is a milestone's due date, e.g. "due Jan 9".
+func dueText(t time.Time) string {
+	return "due " + t.Format("Jan 2")
 }
 
 // watching is true when every open PR of the repo (owner/name) is fetched.
@@ -704,7 +716,7 @@ func repoLabel(repo string) string {
 // summaryLine is the triage line above the inbox: what needs you, how long
 // the oldest has waited, and trouble on your own PRs.
 func (m *Model) summaryLine(w int) string {
-	if m.repoFocus != "" || m.authorFocus != "" {
+	if m.repoFocus != "" || m.authorFocus != "" || m.milestoneFocus.Title != "" {
 		return m.focusSummary(w)
 	}
 	need, oldest := m.needs()

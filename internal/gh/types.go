@@ -116,6 +116,12 @@ type Event struct {
 	} `json:"commit"`
 }
 
+// Milestone is a repo's milestone. DueOn is nil when it has no due date.
+type Milestone struct {
+	Title string     `json:"title"`
+	DueOn *time.Time `json:"dueOn"`
+}
+
 type PR struct {
 	ID               string    `json:"id"`
 	Number           int       `json:"number"`
@@ -140,7 +146,8 @@ type PR struct {
 		Name          string `json:"name"`
 		NameWithOwner string `json:"nameWithOwner"`
 	} `json:"repository"`
-	Commits struct {
+	Milestone *Milestone `json:"milestone"`
+	Commits   struct {
 		Nodes []struct {
 			Commit struct {
 				Oid               string `json:"oid"`

@@ -196,6 +196,7 @@ type PR struct {
 	ChangedFiles   int
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+	Milestone      Milestone       // zero when it has none
 	Requests       []ReviewRequest // who is asked to review now
 	Reviews        []PRReview
 
@@ -265,6 +266,12 @@ func prOf(it inbox.Item, bots map[string]bool) PR {
 		Bucket: it.Bucket, Why: it.Why, Reason: it.Reason, Since: it.Since, ReviewStatus: it.ReviewStatus,
 		ChangedSinceApproval: it.ChangedSinceApproval, LastReviewedOid: it.LastReviewedOid,
 		UnresolvedCount: it.UnresolvedCount, ThreadCount: it.ThreadCount, SlackLink: it.SlackLink, SlackReactions: it.SlackReactions}
+	if m := pr.Milestone; m != nil {
+		p.Milestone.Title = m.Title
+		if m.DueOn != nil {
+			p.Milestone.Due = *m.DueOn
+		}
+	}
 	if it.SharedToo != "" {
 		p.Reason += " · " + it.SharedToo
 	}
@@ -373,6 +380,16 @@ func (co *Core) PeekAuthor(login string) {
 	co.addPeek(filter)
 }
 
+// PeekMilestone fetches every open PR in a milestone in your orgs on each
+// sync this session, the way PeekRepo does. A milestone belongs to one
+// repo, so this finds the ones with the same title in every repo, in any
+// case.
+func (co *Core) PeekMilestone(title string) {
+	co.mu.Lock()
+	defer co.mu.Unlock()
+	co.addPeek(`milestone:"` + title + `"`)
+}
+
 // addPeek adds a search filter to fetch on each sync. co.mu is held.
 func (co *Core) addPeek(filter string) {
 	if co.peek == nil {
@@ -381,7 +398,7 @@ func (co *Core) addPeek(filter string) {
 	co.peek[filter] = true
 }
 
-// Unpeek stops fetching what PeekRepo and PeekAuthor added.
+// Unpeek stops fetching what PeekRepo, PeekAuthor and PeekMilestone added.
 func (co *Core) Unpeek() {
 	co.mu.Lock()
 	defer co.mu.Unlock()
@@ -1272,6 +1289,43 @@ func (co *Core) OrgMembers(ctx context.Context) []string {
 				all = append(all, p.Login)
 			}
 		}
+	}
+	return all
+}
+
+// Milestone is a milestone by its title, across the repos that have one by
+// that name. Due is the earliest of their due dates, zero when none has one.
+type Milestone struct {
+	Title string
+	Due   time.Time
+}
+
+// OrgMilestones lists the open milestones in your orgs' repos, one for each
+// title in any case. A failing org is skipped.
+func (co *Core) OrgMilestones(ctx context.Context) []Milestone {
+	byTitle := map[string]*Milestone{}
+	var out []*Milestone
+	for _, org := range co.Config().Orgs {
+		found, err := co.gh.OrgMilestones(ctx, org)
+		if err != nil {
+			continue
+		}
+		for _, f := range found {
+			k := strings.ToLower(f.Title)
+			m := byTitle[k]
+			if m == nil {
+				m = &Milestone{Title: f.Title}
+				byTitle[k] = m
+				out = append(out, m)
+			}
+			if f.DueOn != nil && (m.Due.IsZero() || f.DueOn.Before(m.Due)) {
+				m.Due = *f.DueOn
+			}
+		}
+	}
+	all := make([]Milestone, len(out))
+	for i, m := range out {
+		all[i] = *m
 	}
 	return all
 }

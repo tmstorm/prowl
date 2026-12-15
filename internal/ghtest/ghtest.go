@@ -41,10 +41,11 @@ type GitHub struct {
 	JobSteps     map[int64]string  // Actions job -> the step that failed
 	RejectReview map[int]bool      // review submissions (1 is the first) that fail with a server error
 	Repos        []string
-	Members      []gh.Person // the org's members
-	Assignable   []string    // logins who can be asked to review, in any repo
-	Teams        []string    // the org's team slugs
-	Suggested    []string    // logins GitHub suggests as reviewers, on any PR
+	Milestones   []gh.Milestone // the open milestones of every repo in Repos
+	Members      []gh.Person    // the org's members
+	Assignable   []string       // logins who can be asked to review, in any repo
+	Teams        []string       // the org's team slugs
+	Suggested    []string       // logins GitHub suggests as reviewers, on any PR
 	Closed       map[string]bool
 	Release      *gh.Release      // the latest release of any repo; nil: none
 	Assets       map[int64][]byte // release asset -> its bytes
@@ -186,6 +187,12 @@ func (f *GitHub) graphql(q string, v map[string]any) any {
 			nodes = append(nodes, map[string]any{"login": login, "name": strings.ToUpper(login[:1]) + login[1:] + " Example"})
 		}
 		return map[string]any{"repository": map[string]any{"assignableUsers": map[string]any{"nodes": nodes, "pageInfo": map[string]any{}}}}
+	case strings.Contains(q, "milestones(states"):
+		var nodes []any
+		for range f.Repos {
+			nodes = append(nodes, map[string]any{"milestones": map[string]any{"nodes": f.Milestones}})
+		}
+		return map[string]any{"organization": map[string]any{"repositories": map[string]any{"nodes": nodes, "pageInfo": map[string]any{}}}}
 	case strings.Contains(q, "repositories(first"):
 		var nodes []any
 		for _, r := range f.Repos {
@@ -246,15 +253,18 @@ func (f *GitHub) graphql(q string, v map[string]any) any {
 	return map[string]any{}
 }
 
+var qualifier = regexp.MustCompile(`(\w+):("[^"]*"|\S+)`)
+
 // searchFinds is whether a PR search finds pr. It knows the qualifiers prowl
 // sends: involves:@me finds only the PRs in PRs (mine), and repo:, org:,
-// user: and author: narrow the rest. An app is author:app/<login>, as on
-// GitHub.
+// user:, author: and milestone: narrow the rest. An app is
+// author:app/<login>, as on GitHub, and a milestone matches its title in any
+// case.
 func searchFinds(query string, pr gh.PR, mine bool) bool {
 	owner, _, _ := strings.Cut(pr.Repository.NameWithOwner, "/")
 	narrowed := false
-	for f := range strings.FieldsSeq(query) {
-		k, v, _ := strings.Cut(f, ":")
+	for _, q := range qualifier.FindAllStringSubmatch(query, -1) {
+		k, v := q[1], strings.Trim(q[2], `"`)
 		switch k {
 		case "repo":
 			narrowed = true
@@ -272,6 +282,11 @@ func searchFinds(query string, pr gh.PR, mine bool) bool {
 				login = "app/" + login
 			}
 			if login != v {
+				return false
+			}
+		case "milestone":
+			narrowed = true
+			if pr.Milestone == nil || !strings.EqualFold(pr.Milestone.Title, v) {
 				return false
 			}
 		}
