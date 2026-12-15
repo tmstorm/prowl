@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.12.0](https://github.com/tmstorm/prowl/compare/v0.11.0...v0.12.0) (2026-12-15)
+
+
+### Features
+
+* **inbox:** focus a milestone across repos ([45cac21](https://github.com/tmstorm/prowl/commit/45cac216e0d6db564ceaaad706c04e93e025f574))
+* **inbox:** focus one author's open PRs across your orgs ([45cac21](https://github.com/tmstorm/prowl/commit/45cac216e0d6db564ceaaad706c04e93e025f574))
+
 ## [0.11.0](https://github.com/tmstorm/prowl/compare/v0.10.3...v0.11.0) (2026-12-15)
 
 
