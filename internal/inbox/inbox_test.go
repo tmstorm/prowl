@@ -218,9 +218,9 @@ func TestWatchedRepoBuckets(t *testing.T) {
 	}
 }
 
-// You approve, a bot comments seconds later. That is not
-// activity for you; a person commenting is, and the reason names them.
-func TestBotCommentAfterApproval(t *testing.T) {
+// You approve, then a bot and a person comment. Neither is for you: your
+// approval stands. A comment that @mentions you is, and the reason names who.
+func TestCommentAfterApproval(t *testing.T) {
 	approved := time.Now().Add(-time.Hour)
 	pr := gh.PR{ID: "1", Number: 27, Author: &gh.Actor{Login: "carol"}, CreatedAt: approved.Add(-48 * time.Hour)}
 	pr.Repository.NameWithOwner = "o/tools"
@@ -230,10 +230,25 @@ func TestBotCommentAfterApproval(t *testing.T) {
 	if it := inbox.Classify(in, inbox.Options{})[0]; it.Bucket != inbox.Approved {
 		t.Fatalf("a bot comment after approving moved it to %v (%s)", it.Bucket, it.Reason)
 	}
-	pr.Comments.Nodes = append(pr.Comments.Nodes, gh.Comment{Author: &gh.Actor{Login: "carol"}, CreatedAt: approved.Add(time.Minute)})
+	pr.Comments.Nodes = append(pr.Comments.Nodes, gh.Comment{Author: &gh.Actor{Login: "carol"}, CreatedAt: approved.Add(time.Minute), Body: "@meg reviewed this too, mail ops@me.dev"})
 	in.PRs = []gh.PR{pr}
-	if it := inbox.Classify(in, inbox.Options{})[0]; it.Bucket != inbox.Activity || it.Reason != "carol commented" {
-		t.Fatalf("a person commenting is activity: %v (%s)", it.Bucket, it.Reason)
+	if it := inbox.Classify(in, inbox.Options{})[0]; it.Bucket != inbox.Approved {
+		t.Fatalf("a comment not to you after approving moved it to %v (%s)", it.Bucket, it.Reason)
+	}
+	pr.Comments.Nodes = append(pr.Comments.Nodes, gh.Comment{Author: &gh.Actor{Login: "dave"}, CreatedAt: approved.Add(2 * time.Minute), Body: "@Me can you look again?"})
+	in.PRs = []gh.PR{pr}
+	if it := inbox.Classify(in, inbox.Options{})[0]; it.Bucket != inbox.Activity || it.Reason != "dave mentioned you" {
+		t.Fatalf("a mention after approving is activity: %v (%s)", it.Bucket, it.Reason)
+	}
+}
+
+// Before you approve, any person's comment since your review is activity.
+func TestCommentBeforeApproval(t *testing.T) {
+	p := pr("alice")
+	p.Reviews.Nodes = []gh.Review{review("me", "COMMENTED", 1)}
+	p.Comments.Nodes = []gh.Comment{{Author: &gh.Actor{Login: "carol"}, CreatedAt: at(2)}}
+	if it := inbox.Classify(&gh.Inbox{Viewer: "me", PRs: []gh.PR{p}}, inbox.Options{})[0]; it.Bucket != inbox.Activity || it.Reason != "carol commented" {
+		t.Fatalf("got %v (%s)", it.Bucket, it.Reason)
 	}
 }
 

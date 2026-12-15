@@ -150,6 +150,35 @@ func TestFetchInboxKeep(t *testing.T) {
 	}
 }
 
+// The inbox loads each conversation comment's body, which the inbox reads
+// for mentions. Like GitHub, the fake returns the body only when the query
+// asks for it.
+func TestFetchInboxCommentBodies(t *testing.T) {
+	asksBody := regexp.MustCompile(`(?m)^\s*comments\(last: \d+\) \{ nodes \{[^\n]*\bbody\b`)
+	cl := fake(t, func(r *http.Request) *http.Response {
+		var req struct{ Query string }
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		switch {
+		case strings.Contains(req.Query, "{ viewer {"):
+			return reply(200, `{"data":{"viewer":{"login":"me"}}}`)
+		case strings.Contains(req.Query, "nodes(ids:"):
+			comment := `{"author":{"login":"carol"}}`
+			if asksBody.MatchString(req.Query) {
+				comment = `{"author":{"login":"carol"},"body":"@me have a look"}`
+			}
+			return reply(200, `{"data":{"nodes":[{"id":"A","number":1,"state":"OPEN","comments":{"nodes":[`+comment+`]}}]}}`)
+		}
+		return reply(200, `{"data":{"search":{"nodes":[],"pageInfo":{"hasNextPage":false}}}}`)
+	})
+	in, err := cl.FetchInbox(t.Context(), nil, nil, nil, []string{"A"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(in.PRs) != 1 || len(in.PRs[0].Comments.Nodes) != 1 || in.PRs[0].Comments.Nodes[0].Body != "@me have a look" {
+		t.Fatalf("got %+v, want the comment with its body", in.PRs)
+	}
+}
+
 // The inbox loads when each review thread was opened, which tells a review
 // after a dismissal from one before it. Like GitHub, the fake returns the
 // time only when the query asks for it.
