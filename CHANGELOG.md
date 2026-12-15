@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.11.0](https://github.com/tmstorm/prowl/compare/v0.10.3...v0.11.0) (2026-12-15)
+
+
+### Features
+
+* **tui:** dim the AI review icon when the PR has commits newer than the review ([ea83514](https://github.com/tmstorm/prowl/commit/ea835141eb1e30005b71a9333ae5fb3662526464))
+
+
+### Bug Fixes
+
+* **inbox:** keep an approved PR out of new activity unless a comment mentions you ([ea83514](https://github.com/tmstorm/prowl/commit/ea835141eb1e30005b71a9333ae5fb3662526464))
+* **inbox:** take a PR out of re-approve once you review it after the dismissal ([ea83514](https://github.com/tmstorm/prowl/commit/ea835141eb1e30005b71a9333ae5fb3662526464))
+
 ## [0.10.3](https://github.com/tmstorm/prowl/compare/v0.10.2...v0.10.3) (2026-12-14)
 
 
