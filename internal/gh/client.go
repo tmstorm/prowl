@@ -99,7 +99,7 @@ fragment pr on PullRequest {
   reviews(last: 40) { nodes { id author { login __typename } state submittedAt body commit { oid } } }
   mine: reviews(last: 20, author: $me) { nodes { id author { login __typename } state submittedAt body commit { oid } } }
   comments(last: 30) { nodes { author { login __typename } createdAt } }
-  reviewThreads(last: 60) { nodes { id isResolved opener: comments(first: 1) { nodes { author { login } } }
+  reviewThreads(last: 60) { nodes { id isResolved opener: comments(first: 1) { nodes { author { login } createdAt } }
     comments(last: 10) { nodes { author { login __typename } createdAt } } } }
   timelineItems(last: 40, itemTypes: [REVIEW_REQUESTED_EVENT, PULL_REQUEST_COMMIT, HEAD_REF_FORCE_PUSHED_EVENT, REVIEW_DISMISSED_EVENT]) {
     nodes {

@@ -101,6 +101,37 @@ func TestClassify(t *testing.T) {
 			commit(&p, 2)
 			return p
 		}, inbox.ReApprove},
+		{"commented, then a push dismissed my approval", func() gh.PR {
+			p := pr("alice")
+			c := review("me", "COMMENTED", 2)
+			c.Body = "looks fine"
+			p.Reviews.Nodes = []gh.Review{review("me", "DISMISSED", 1), c}
+			commit(&p, 3)
+			return p
+		}, inbox.ReApprove},
+		{"reviewed with comments after a push dismissed my approval", func() gh.PR {
+			p := pr("alice")
+			c := review("me", "COMMENTED", 3)
+			c.Body = "one more fix"
+			p.Reviews.Nodes = []gh.Review{review("me", "DISMISSED", 1), c}
+			commit(&p, 2)
+			return p
+		}, inbox.WaitingOnAuthor},
+		{"replied in a thread after a push dismissed my approval", func() gh.PR {
+			p := pr("alice")
+			p.Reviews.Nodes = []gh.Review{review("me", "DISMISSED", 1), review("me", "COMMENTED", 3)}
+			commit(&p, 2)
+			return p
+		}, inbox.ReApprove},
+		{"opened a thread after a push dismissed my approval", func() gh.PR {
+			p := pr("alice")
+			p.Reviews.Nodes = []gh.Review{review("me", "DISMISSED", 1), review("me", "COMMENTED", 3)}
+			commit(&p, 2)
+			var th gh.Thread
+			th.Opener.Nodes = []gh.Comment{{Author: &gh.Actor{Login: "me"}, CreatedAt: at(3)}}
+			p.ReviewThreads.Nodes = []gh.Thread{th}
+			return p
+		}, inbox.WaitingOnAuthor},
 		{"dismissed review on a draft does not nag", func() gh.PR {
 			p := pr("alice")
 			p.IsDraft = true

@@ -38,6 +38,7 @@ type Review struct {
 	// PreviousState is what a DISMISSED review was before it was dismissed,
 	// when its dismissal was fetched.
 	PreviousState string    `json:"-"`
+	DismissedAt   time.Time `json:"-"` // when it was dismissed, when that was fetched
 	SubmittedAt   time.Time `json:"submittedAt"`
 	Body          string    `json:"body"`
 	Commit        *struct {
@@ -216,7 +217,7 @@ func (p *PR) mergeReviews() {
 }
 
 // markDismissed sets what each dismissed review was before its dismissal
-// in events.
+// in events, and when it was dismissed.
 func markDismissed(reviews []Review, events []Event) {
 	for _, e := range events {
 		if e.Typename != "ReviewDismissedEvent" || e.Review == nil {
@@ -225,6 +226,7 @@ func markDismissed(reviews []Review, events []Event) {
 		for i := range reviews {
 			if reviews[i].ID == e.Review.ID {
 				reviews[i].PreviousState = e.PreviousReviewState
+				reviews[i].DismissedAt = e.CreatedAt
 			}
 		}
 	}
