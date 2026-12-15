@@ -336,6 +336,21 @@ func TestChecks(t *testing.T) {
 	a.want("Log · failed at Run tests")
 }
 
+// An AI review of an older commit than the PR's head dims its icon, and the
+// legend says so; a review of head doesn't.
+func TestAIReviewBehindHead(t *testing.T) {
+	a := newApp(t, &fakeGitHub{PRs: []gh.PR{needsReview("api", 7, "fix: crash")}})
+	old, _ := a.st.StartRun("o/api#7", "old5678", "claude", "", 0)
+	_ = a.st.FinishRun(old, "s1", "fine", "", nil)
+	a = reopen(a)
+	a.want("AI review behind head")
+	current, _ := a.st.StartRun("o/api#7", "abc1234", "claude", "", 0)
+	_ = a.st.FinishRun(current, "s2", "fine", "", nil)
+	a = reopen(a)
+	a.want("AI review")
+	a.wantNot("behind head")
+}
+
 // A reply an agent drafted shows under its review, on its thread, in the
 // tab's count and the legend; x leaves it out and puts it back, c opens it
 // filled in, and sending it posts the reply and marks it sent.

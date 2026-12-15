@@ -10,10 +10,10 @@ Each PR gets one bucket based on your own history with it. They're listed in the
 | --- | --- |
 | needs review | you were asked and haven't reviewed |
 | shared | linked in a Slack channel you watch, or sent to you in a DM, and you haven't reviewed it ([Slack](slack.md)) |
-| re-approve | your approval was dismissed (for example by a push under stale-approval rules), or you were asked to review again after approving |
+| re-approve | your approval was dismissed (for example by a push under stale-approval rules) and you haven't reviewed since it was dismissed (replying in a thread doesn't count), or you were asked to review again after approving |
 | re-review | you reviewed, then were asked again, or your change request was dismissed |
 | addressed | you requested changes or left review comments, and since then the author pushed or someone replied in your threads |
-| new activity | replies in your threads, or comments from others since your last review |
+| new activity | replies in your threads, or comments from others since your last review; once you approved, only comments that @mention you |
 | re-check | pushed to since you approved, on a repo where GitHub keeps your approval through pushes (`recheck_after_push = false` leaves these under approved) |
 | team request | a team you're on was asked, not you |
 | mine | PRs you opened |

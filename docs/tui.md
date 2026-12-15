@@ -66,7 +66,7 @@ Anything that posts to GitHub sits behind the leader key, written `<leader>` in 
 
 ## The inbox screen
 
-Each row shows how long the PR has waited on you, the repo, the PR number and the title. On the right are its size (`+120 -30`, faded when small and orange when large), review state (green approved, red changes requested, yellow needs rebase) and CI. On PRs where the author is answering review feedback, `2/3` shows how many review threads are resolved. The age turns yellow once the PR is due (`stale_after`) and bold red when it's overdue. A legend at the bottom explains the icons on screen (`show_legend` turns it off).
+Each row shows how long the PR has waited on you, the repo, the PR number and the title. On the right are its size (`+120 -30`, faded when small and orange when large), review state (green approved, red changes requested, yellow needs rebase) and CI. The AI review icon spins while a review runs and is red when it failed. It is dim when the PR has commits newer than its last AI review, so you know to run another. Otherwise it is yellow with replies to send, green once the review is posted, and blue when it's done and waiting on you. On PRs where the author is answering review feedback, `2/3` shows how many review threads are resolved. The age turns yellow once the PR is due (`stale_after`) and bold red when it's overdue. A legend at the bottom explains the icons on screen (`show_legend` turns it off).
 
 The line above the list is for triage at a glance: how many PRs need you, how long the oldest has waited, when snoozed ones come back, and any of your own PRs with failing CI or merge conflicts.
 

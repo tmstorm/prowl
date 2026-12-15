@@ -1491,6 +1491,32 @@ func TestDismissedChangeRequest(t *testing.T) {
 	}
 }
 
+// Someone dismisses your approval without a push. A review you left before
+// the dismissal doesn't answer it; one after it does, and the PR waits on the
+// author.
+func TestDismissedApprovalReviewedAfter(t *testing.T) {
+	approved := time.Now().Add(-3 * time.Hour)
+	commented, dismissed := approved.Add(time.Hour), approved.Add(2*time.Hour)
+	pr := ghtest.PR("api", 7, "fix: crash", "alice")
+	ti := gh.Event{Typename: "ReviewDismissedEvent", CreatedAt: dismissed, PreviousReviewState: "APPROVED", Review: &struct {
+		ID string `json:"id"`
+	}{ID: "r1"}}
+	pr.TimelineItems.Nodes = []gh.Event{ti}
+	pr.Reviews.Nodes = []gh.Review{
+		{ID: "r1", Author: &gh.Actor{Login: "me"}, State: "DISMISSED", SubmittedAt: approved},
+		{ID: "r2", Author: &gh.Actor{Login: "me"}, State: "COMMENTED", SubmittedAt: commented, Body: "one nit"},
+	}
+	fake := &ghtest.GitHub{PRs: []gh.PR{pr}}
+	co, _ := newCore(t, fake)
+	if it, ok := find(refresh(t, co), "o/api#7"); !ok || it.Bucket != core.ReApprove {
+		t.Fatalf("review before the dismissal: %v %q", it.Bucket, it.Reason)
+	}
+	fake.PRs[0].Reviews.Nodes[1].SubmittedAt = dismissed.Add(time.Minute)
+	if it, ok := find(refresh(t, co), "o/api#7"); !ok || it.Bucket != core.WaitingOnAuthor {
+		t.Fatalf("review after the dismissal: %v %q", it.Bucket, it.Reason)
+	}
+}
+
 // Each PR carries why it's in its bucket as a code, beside the wording.
 func TestWhy(t *testing.T) {
 	mine := ghtest.PR("api", 2, "feat: mine", "me")

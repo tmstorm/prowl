@@ -359,6 +359,7 @@ func (m *Model) legend(w int) []string {
 		if runs := m.runs[it.Key]; runs != nil {
 			seen["review"] = true
 			seen["replies"] = seen["replies"] || unsentReplies(runs) > 0
+			seen["outdated"] = seen["outdated"] || reviewOutdated(core.Current(runs), it.HeadOid)
 		}
 		if _, ok := m.snoozed[it.Key]; ok {
 			seen["snoozed"] = true
@@ -394,6 +395,9 @@ func (m *Model) legend(w int) []string {
 		parts = append(parts, sBlue.Render(icon)+" "+sDim.Render("AI review"))
 		if seen["replies"] {
 			parts = append(parts, sYellow.Render(icon)+" "+sDim.Render("replies to send"))
+		}
+		if seen["outdated"] {
+			parts = append(parts, sDim.Render(icon)+" "+sDim.Render("AI review behind head"))
 		}
 	}
 	add("snoozed", sDim.Render("z"), "snoozed")
@@ -750,7 +754,7 @@ func (m *Model) renderListRow(r listRow, w int, sel bool, cols listCols) string 
 		snz = sDim.Render("z")
 	}
 	if runs := m.runs[pr.Key]; len(runs) > 0 {
-		cl = reviewGlyph(m, core.Current(runs))
+		cl = reviewGlyph(m, core.Current(runs), pr.HeadOid)
 	}
 	badges := " "
 	if cols.snooze {
@@ -806,8 +810,9 @@ func (m *Model) renderListRow(r listRow, w int, sel bool, cols listCols) string 
 }
 
 // reviewGlyph is the inbox icon for a PR's AI reviews: a spinner while any
-// agent is reviewing, red when they all failed, green once posted.
-func reviewGlyph(m *Model, cur []*core.Review) string {
+// agent is reviewing, red when they all failed, dim when every one that
+// finished reviewed an older commit than head, green once posted.
+func reviewGlyph(m *Model, cur []*core.Review, head string) string {
 	icon := "C"
 	if nerdIcons {
 		icon = "\U000f06a9"
@@ -826,12 +831,29 @@ func reviewGlyph(m *Model, cur []*core.Review) string {
 	switch {
 	case failed == len(cur):
 		return sRed.Render(icon)
+	case reviewOutdated(cur, head):
+		return sDim.Render(icon)
 	case unsentReplies(cur) > 0:
 		return sYellow.Render(icon)
 	case posted > 0:
 		return sGreen.Render(icon)
 	}
 	return sBlue.Render(icon)
+}
+
+// reviewOutdated reports whether every current review that finished is of a
+// commit older than head, so a new one is needed to cover the latest push.
+func reviewOutdated(cur []*core.Review, head string) bool {
+	finished := false
+	for _, r := range cur {
+		if r.Status == core.ReviewDone || r.Status == core.ReviewPosted {
+			if r.HeadOid == head {
+				return false
+			}
+			finished = true
+		}
+	}
+	return finished
 }
 
 // unsentReplies counts the drafted thread replies of the current reviews

@@ -221,7 +221,10 @@ func (l latest) String() string {
 // haven't approved or requested changes. Replying in someone else's thread is
 // not feedback: GitHub records it as an empty comment review. A review request
 // older than your verdict is stale: GitHub can keep listing it for a moment
-// after you approve.
+// after you approve. Once your approval stands, a conversation comment is for
+// you only when it @mentions you. A dismissed review needs you again until
+// you review after the dismissal, with a body or a thread you open; a reply
+// in a thread alone doesn't count.
 func classify(pr gh.PR, me string, myTeams, bots map[string]bool, watchedRepo, recheck bool) Item {
 	it := Item{PR: pr, Since: pr.CreatedAt}
 
@@ -254,13 +257,16 @@ func classify(pr gh.PR, me string, myTeams, bots map[string]bool, watchedRepo, r
 	if myLast != nil {
 		myLastActivity = myLast.SubmittedAt
 	}
-	var others, threads latest
+	var others, mentions, threads latest
 	for _, c := range pr.Comments.Nodes {
 		switch {
 		case c.Author.Name() == me:
 			myLastActivity = maxT(myLastActivity, c.CreatedAt)
 		case !c.Author.IsBot(bots):
 			others.see(c.CreatedAt, c.Author.Name(), "commented")
+			if mentioned(c.Body, me) {
+				mentions.see(c.CreatedAt, c.Author.Name(), "mentioned you")
+			}
 		}
 	}
 	for _, t := range pr.ReviewThreads.Nodes {
@@ -289,7 +295,7 @@ func classify(pr gh.PR, me string, myTeams, bots map[string]bool, watchedRepo, r
 			reviewers.see(r.SubmittedAt, a, "reviewed")
 		}
 	}
-	othersLatest, threadActivity := others.at, threads.at
+	threadActivity := threads.at
 
 	var lastPush, requestedAt, requestedMeAt time.Time
 	commitsAfterReview := 0
@@ -344,6 +350,20 @@ func classify(pr gh.PR, me string, myTeams, bots map[string]bool, watchedRepo, r
 	it.ReviewStatus = reviewStatus(pr)
 	approved := myVerdict != nil && (myVerdict.State == "APPROVED" ||
 		myVerdict.State == "DISMISSED" && myVerdict.PreviousState != "CHANGES_REQUESTED")
+	talk := others
+	if myVerdict != nil && myVerdict.State == "APPROVED" {
+		talk = mentions
+	}
+	dismissedUnseen := false
+	if myVerdict != nil && myVerdict.State == "DISMISSED" {
+		dismissed := orT(myVerdict.DismissedAt, maxT(lastPush, myVerdict.SubmittedAt))
+		dismissedUnseen = !slices.ContainsFunc(pr.Reviews.Nodes, func(r gh.Review) bool {
+			return r.Author.Name() == me && strings.TrimSpace(r.Body) != "" && r.SubmittedAt.After(dismissed)
+		}) && !slices.ContainsFunc(pr.ReviewThreads.Nodes, func(t gh.Thread) bool {
+			return t.OpenedBy(me) && t.Opener.Nodes[0].CreatedAt.After(dismissed)
+		})
+	}
+	othersLatest := talk.at
 
 	switch {
 	case pr.Author.Name() == me:
@@ -366,7 +386,7 @@ func classify(pr gh.PR, me string, myTeams, bots map[string]bool, watchedRepo, r
 		it.Since = orT(requestedAt, lastPush)
 		it.Why, it.Reason = ReRequested, "re-requested"+commitsNote(commitsAfterReview)
 
-	case pr.Author.Name() != me && !pr.IsDraft && myVerdict != nil && myVerdict.State == "DISMISSED":
+	case pr.Author.Name() != me && !pr.IsDraft && dismissedUnseen:
 		it.Bucket = ReApprove
 		it.Since = maxT(lastPush, myVerdict.SubmittedAt)
 		it.Why, it.Reason = ReviewDismissed, "your review was dismissed"+commitsNote(commitsAfterReview)
@@ -387,7 +407,7 @@ func classify(pr gh.PR, me string, myTeams, bots map[string]bool, watchedRepo, r
 	case threadActivity.After(myLastActivity) || (myLast != nil && othersLatest.After(myLastActivity)):
 		it.Bucket = Activity
 		it.Since = maxT(threadActivity, othersLatest)
-		it.Why, it.Reason = Commented, others.String()
+		it.Why, it.Reason = Commented, talk.String()
 		if threadActivity.After(othersLatest) {
 			it.Why, it.Reason = RepliedInThread, threads.String()
 		}
@@ -476,6 +496,28 @@ func mineReason(pr gh.PR, othersLatest, myLast time.Time) (Why, string) {
 	default:
 		return AwaitingReviewers, "awaiting reviewers"
 	}
+}
+
+// mentioned reports whether body @mentions login. GitHub logins are
+// case-insensitive letters, digits and hyphens, so @bobby doesn't mention bob,
+// and neither does bob@acme.com mention acme.
+func mentioned(body, login string) bool {
+	body, at := strings.ToLower(body), "@"+strings.ToLower(login)
+	for from := 0; ; {
+		i := strings.Index(body[from:], at)
+		if i < 0 {
+			return false
+		}
+		start, end := from+i, from+i+len(at)
+		if (start == 0 || !isLoginByte(body[start-1])) && (end == len(body) || !isLoginByte(body[end])) {
+			return true
+		}
+		from = end
+	}
+}
+
+func isLoginByte(b byte) bool {
+	return b == '-' || b >= 'a' && b <= 'z' || b >= '0' && b <= '9'
 }
 
 func commitsNote(n int) string {
