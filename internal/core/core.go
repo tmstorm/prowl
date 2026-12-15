@@ -43,9 +43,10 @@ type Core struct {
 	cfgMod      time.Time // the config file's mtime when last read or written
 	accounts    []Account
 	inbox       classified
-	peek        map[string]bool  // repos (owner/name) whose open PRs are fetched this session
+	peek        map[string]bool  // search filters whose open PRs are fetched this session, e.g. "repo:o/api"
 	opened      map[string]prRef // PRs opened by link this session, kept through syncs
 	extras      map[string]bool  // the PRs in the inbox only because they were opened or peeked
+	peeked      map[string]bool  // the extras a peek found, classified as if their repo were watched
 	runs        map[string][]*Review
 	extJobs     map[string][]ExtensionJob   // each PR's newest job of each on-demand extension
 	drafted     map[string]store.Review     // agent drafts on their way out, as prowl wrote them
@@ -195,6 +196,7 @@ type PR struct {
 	ChangedFiles   int
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+	Milestone      Milestone       // zero when it has none
 	Requests       []ReviewRequest // who is asked to review now
 	Reviews        []PRReview
 
@@ -264,6 +266,12 @@ func prOf(it inbox.Item, bots map[string]bool) PR {
 		Bucket: it.Bucket, Why: it.Why, Reason: it.Reason, Since: it.Since, ReviewStatus: it.ReviewStatus,
 		ChangedSinceApproval: it.ChangedSinceApproval, LastReviewedOid: it.LastReviewedOid,
 		UnresolvedCount: it.UnresolvedCount, ThreadCount: it.ThreadCount, SlackLink: it.SlackLink, SlackReactions: it.SlackReactions}
+	if m := pr.Milestone; m != nil {
+		p.Milestone.Title = m.Title
+		if m.DueOn != nil {
+			p.Milestone.Due = *m.DueOn
+		}
+	}
 	if it.SharedToo != "" {
 		p.Reason += " · " + it.SharedToo
 	}
@@ -296,7 +304,7 @@ func New(cfg config.Config, c *gh.Client, st *store.Store) *Core {
 	if in, at := co.savedInbox(); in != nil {
 		items := co.classify(in)
 		snoozed, _ := st.Snoozed(heads(items))
-		co.install(in, items, snoozed, nil, nil, at)
+		co.install(in, items, snoozed, extraPRs{}, nil, at)
 	}
 	return co
 }
@@ -315,14 +323,14 @@ func (co *Core) savedInbox() (*synced, time.Time) {
 	return &in, at
 }
 
-// install makes items the inbox, with extras (PRs opened by link or in
-// peeked repos) beside them.
-func (co *Core) install(in *synced, items []inbox.Item, snoozed map[string]time.Time, extras []gh.PR, shares map[string]store.SlackShare, at time.Time) {
+// install makes items the inbox, with extras (PRs opened by link or found
+// by a peek) beside them.
+func (co *Core) install(in *synced, items []inbox.Item, snoozed map[string]time.Time, extras extraPRs, shares map[string]store.SlackShare, at time.Time) {
 	co.mu.Lock()
 	defer co.mu.Unlock()
 	co.shared, co.slackShares, co.reactions, co.slackLinks = in.Shared, shares, in.Reactions, in.SlackLinks
 	co.inbox = classified{Items: items, Snoozed: snoozed, Viewer: in.Viewer, Teams: in.Teams, At: at}
-	co.extras = map[string]bool{}
+	co.extras, co.peeked = map[string]bool{}, map[string]bool{}
 	co.inbox.Items = co.withLocals(co.withExtras(items, extras, in.Viewer))
 }
 
@@ -349,19 +357,48 @@ func (co *Core) Inbox() Inbox {
 		Viewer: co.inbox.Viewer, At: co.inbox.At}
 }
 
-// Peek fetches every open PR of repo on each sync this session, as if it
-// were watched, for this process alone: they are never saved, notified or
-// given Slack emoji.
-func (co *Core) Peek(repo string) {
+// PeekRepo fetches every open PR of repo (owner/name) on each sync this
+// session, as if it were watched, for this process alone: they are never
+// saved, notified or given Slack emoji.
+func (co *Core) PeekRepo(repo string) {
 	co.mu.Lock()
 	defer co.mu.Unlock()
+	co.addPeek("repo:" + repo)
+}
+
+// PeekAuthor fetches every open PR login has in your orgs on each sync this
+// session, the way PeekRepo does.
+func (co *Core) PeekAuthor(login string) {
+	co.mu.Lock()
+	defer co.mu.Unlock()
+	filter := "author:" + login
+	if slices.ContainsFunc(co.inbox.Items, func(it inbox.Item) bool {
+		return it.PR.Author.Name() == login && it.PR.Author.Typename == "Bot"
+	}) {
+		filter = "author:app/" + strings.TrimSuffix(login, "[bot]")
+	}
+	co.addPeek(filter)
+}
+
+// PeekMilestone fetches every open PR in a milestone in your orgs on each
+// sync this session, the way PeekRepo does. A milestone belongs to one
+// repo, so this finds the ones with the same title in every repo, in any
+// case.
+func (co *Core) PeekMilestone(title string) {
+	co.mu.Lock()
+	defer co.mu.Unlock()
+	co.addPeek(`milestone:"` + title + `"`)
+}
+
+// addPeek adds a search filter to fetch on each sync. co.mu is held.
+func (co *Core) addPeek(filter string) {
 	if co.peek == nil {
 		co.peek = map[string]bool{}
 	}
-	co.peek[repo] = true
+	co.peek[filter] = true
 }
 
-// Unpeek stops fetching the repos Peek added.
+// Unpeek stops fetching what PeekRepo, PeekAuthor and PeekMilestone added.
 func (co *Core) Unpeek() {
 	co.mu.Lock()
 	defer co.mu.Unlock()
@@ -381,7 +418,7 @@ func (co *Core) Open(ctx context.Context, repo string, n int) (PR, error) {
 		co.opened = map[string]prRef{}
 	}
 	co.opened[pr.Key()] = prRef{repo, n}
-	co.inbox.Items = co.withExtras(co.inbox.Items, []gh.PR{*pr}, co.inbox.Viewer)
+	co.inbox.Items = co.withExtras(co.inbox.Items, extraPRs{opened: []gh.PR{*pr}}, co.inbox.Viewer)
 	if it, ok := co.item(pr.Key()); ok {
 		return prOf(it, co.cfg.BotSet()), nil
 	}
@@ -405,7 +442,7 @@ func (co *Core) Refresh(ctx context.Context) (_ []PR, err error) {
 	hold := co.role != nil
 	co.behind = co.behind || !hold
 	cfg, watch, first := co.cfg, co.watch, !co.synced
-	peek := slices.Collect(maps.Keys(co.peek))
+	peek, scopes := slices.Collect(maps.Keys(co.peek)), co.peekScopes()
 	opened := slices.Collect(maps.Values(co.opened))
 	sl := co.slack
 	slackOn := sl != nil && co.authErr("slack") == nil
@@ -436,9 +473,9 @@ func (co *Core) Refresh(ctx context.Context) (_ []PR, err error) {
 	for _, s := range newestShares(cfg, co.slackMe, kept) {
 		keep = append(keep, s.PRID)
 	}
-	var extras []gh.PR
+	var extras extraPRs
 	var fetching sync.WaitGroup
-	fetching.Go(func() { extras = co.fetchExtras(ctx, opened, peek) })
+	fetching.Go(func() { extras = co.fetchExtras(ctx, opened, peek, scopes) })
 	var newlyShared []gh.PR
 	var slackErr error
 	switch {
@@ -532,10 +569,10 @@ func (co *Core) follow(ctx context.Context) bool {
 	co.behind = true
 	cfg, shares := co.cfg, co.slackShares
 	sl, me := co.slack, co.slackMe
-	peek := slices.Collect(maps.Keys(co.peek))
+	peek, scopes := slices.Collect(maps.Keys(co.peek)), co.peekScopes()
 	opened := slices.Collect(maps.Values(co.opened))
 	co.mu.Unlock()
-	extras := co.fetchExtras(ctx, opened, peek)
+	extras := co.fetchExtras(ctx, opened, peek, scopes)
 	if sl != nil && me != "" {
 		shares = co.withShares(in, cfg, nil)
 	}
@@ -545,11 +582,51 @@ func (co *Core) follow(ctx context.Context) bool {
 	return true
 }
 
-// fetchExtras fetches the PRs opened by link and every open PR in the
-// peeked repos.
-func (co *Core) fetchExtras(ctx context.Context, opened []prRef, peek []string) []gh.PR {
+// extraPRs are the PRs in the inbox beside the ones that involve you.
+type extraPRs struct {
+	opened []gh.PR // opened by link
+	peeked []gh.PR // found by a peek
+}
+
+// peekScopes are the owners an author or milestone peek searches: your
+// orgs, or without orgs the owners of the repos in your inbox, so a peek
+// never searches all of GitHub. co.mu is held.
+func (co *Core) peekScopes() []string {
+	var out []string
+	for _, org := range co.cfg.Orgs {
+		out = append(out, "org:"+org)
+	}
+	if len(out) > 0 {
+		return out
+	}
+	for _, it := range co.inbox.Items {
+		if it.PR.Local() {
+			continue
+		}
+		owner, _, _ := strings.Cut(it.PR.Repository.NameWithOwner, "/")
+		if s := "user:" + owner; owner != "" && !slices.Contains(out, s) {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// fetchExtras fetches the PRs opened by link and every open PR the peeks
+// find. A repo peek is searched as it is, and any other peek in each scope
+// (see peekScopes).
+func (co *Core) fetchExtras(ctx context.Context, opened []prRef, peek, scopes []string) extraPRs {
+	var searches []string
+	for _, f := range peek {
+		if strings.HasPrefix(f, "repo:") {
+			searches = append(searches, f)
+			continue
+		}
+		for _, scope := range scopes {
+			searches = append(searches, scope+" "+f)
+		}
+	}
 	byLink := make([]*gh.PR, len(opened))
-	inRepo := make([][]gh.PR, len(peek))
+	found := make([][]gh.PR, len(searches))
 	var wg sync.WaitGroup
 	for i, o := range opened {
 		wg.Go(func() {
@@ -558,22 +635,22 @@ func (co *Core) fetchExtras(ctx context.Context, opened []prRef, peek []string) 
 			logErr(fmt.Sprintf("fetch %s#%d", o.repo, o.n), err)
 		})
 	}
-	for i, repo := range peek {
+	for i, q := range searches {
 		wg.Go(func() {
 			var err error
-			inRepo[i], err = co.gh.RepoPRs(ctx, repo)
-			logErr("fetch "+repo, err)
+			found[i], err = co.gh.SearchPRs(ctx, q)
+			logErr("fetch "+q, err)
 		})
 	}
 	wg.Wait()
-	var out []gh.PR
+	var out extraPRs
 	for _, pr := range byLink {
 		if pr != nil && pr.State == "OPEN" {
-			out = append(out, *pr)
+			out.opened = append(out.opened, *pr)
 		}
 	}
-	for _, prs := range inRepo {
-		out = append(out, prs...)
+	for _, prs := range found {
+		out.peeked = append(out.peeked, prs...)
 	}
 	return out
 }
@@ -591,40 +668,52 @@ func (co *Core) options(shared map[string]inbox.Share, reactions, links map[stri
 	return inbox.Options{Bots: co.cfg.BotSet(), RecheckAfterPush: co.cfg.RecheckAfterPush, Shared: shared, Reactions: reactions, SlackLinks: links}
 }
 
-// withExtras adds PRs opened by link or in peeked repos to items, unless a
+// withExtras adds PRs opened by link or found by a peek to items, unless a
 // sync already brought them in, and marks them extras. co.mu is held.
-func (co *Core) withExtras(items []inbox.Item, prs []gh.PR, viewer string) []inbox.Item {
+func (co *Core) withExtras(items []inbox.Item, prs extraPRs, viewer string) []inbox.Item {
 	have := map[string]bool{}
 	for _, it := range items {
 		have[it.PR.Key()] = true
 	}
-	var add []gh.PR
-	for _, pr := range prs {
-		if !have[pr.Key()] {
-			have[pr.Key()] = true
-			add = append(add, pr)
+	fresh := func(prs []gh.PR) []gh.PR {
+		var add []gh.PR
+		for _, pr := range prs {
+			if !have[pr.Key()] {
+				have[pr.Key()] = true
+				add = append(add, pr)
+			}
 		}
+		return add
 	}
-	if len(add) == 0 {
-		return items
-	}
+	peeked, opened := fresh(prs.peeked), fresh(prs.opened)
 	if co.extras == nil {
 		co.extras = map[string]bool{}
 	}
-	for _, pr := range add {
+	if co.peeked == nil {
+		co.peeked = map[string]bool{}
+	}
+	opt := co.options(co.shared, co.reactions, co.slackLinks)
+	watched := co.watched()
+	for _, pr := range peeked {
+		co.extras[pr.Key()], co.peeked[pr.Key()] = true, true
+		watched[pr.Repository.NameWithOwner] = true
+	}
+	if len(peeked) > 0 {
+		items = append(items, inbox.Classify(&gh.Inbox{Viewer: viewer, Teams: co.inbox.Teams, Watched: watched, PRs: peeked}, opt)...)
+	}
+	for _, pr := range opened {
 		co.extras[pr.Key()] = true
 	}
-	extra := &gh.Inbox{Viewer: viewer, Teams: co.inbox.Teams, Watched: co.watched(), PRs: add}
-	return append(items, inbox.Classify(extra, co.options(co.shared, co.reactions, co.slackLinks))...)
+	if len(opened) > 0 {
+		items = append(items, inbox.Classify(&gh.Inbox{Viewer: viewer, Teams: co.inbox.Teams, Watched: co.watched(), PRs: opened}, opt)...)
+	}
+	return items
 }
 
-// watched is the repos whose every open PR is in the inbox: watch_repos and
-// the peeked ones. co.mu is held.
+// watched is the repos in watch_repos, whose every open PR is in the inbox.
+// co.mu is held.
 func (co *Core) watched() map[string]bool {
-	out := maps.Clone(co.peek)
-	if out == nil {
-		out = map[string]bool{}
-	}
+	out := map[string]bool{}
 	for _, r := range co.cfg.WatchRepos {
 		out[r] = true
 	}
@@ -755,7 +844,11 @@ func (co *Core) RefreshPR(ctx context.Context, key string) error {
 
 // reclassify is the inbox item for one PR as it is now. co.mu is held.
 func (co *Core) reclassify(pr gh.PR) inbox.Item {
-	in := &gh.Inbox{Viewer: co.inbox.Viewer, Teams: co.inbox.Teams, Watched: co.watched(), PRs: []gh.PR{pr}}
+	watched := co.watched()
+	if co.peeked[pr.Key()] {
+		watched[pr.Repository.NameWithOwner] = true
+	}
+	in := &gh.Inbox{Viewer: co.inbox.Viewer, Teams: co.inbox.Teams, Watched: watched, PRs: []gh.PR{pr}}
 	return inbox.Classify(in, co.options(co.shared, co.reactions, co.slackLinks))[0]
 }
 
@@ -1184,6 +1277,57 @@ func (co *Core) Reply(ctx context.Context, threadID, body string) error {
 // Resolve resolves a review thread, or reopens it.
 func (co *Core) Resolve(ctx context.Context, threadID string, resolved bool) error {
 	return co.gh.ResolveThread(ctx, threadID, resolved)
+}
+
+// OrgMembers lists every member (login) of your orgs, e.g. to pick an author
+// to peek at. A failing org is skipped.
+func (co *Core) OrgMembers(ctx context.Context) []string {
+	var all []string
+	for _, org := range co.Config().Orgs {
+		if people, err := co.gh.OrgMembers(ctx, org); err == nil {
+			for _, p := range people {
+				all = append(all, p.Login)
+			}
+		}
+	}
+	return all
+}
+
+// Milestone is a milestone by its title, across the repos that have one by
+// that name. Due is the earliest of their due dates, zero when none has one.
+type Milestone struct {
+	Title string
+	Due   time.Time
+}
+
+// OrgMilestones lists the open milestones in your orgs' repos, one for each
+// title in any case. A failing org is skipped.
+func (co *Core) OrgMilestones(ctx context.Context) []Milestone {
+	byTitle := map[string]*Milestone{}
+	var out []*Milestone
+	for _, org := range co.Config().Orgs {
+		found, err := co.gh.OrgMilestones(ctx, org)
+		if err != nil {
+			continue
+		}
+		for _, f := range found {
+			k := strings.ToLower(f.Title)
+			m := byTitle[k]
+			if m == nil {
+				m = &Milestone{Title: f.Title}
+				byTitle[k] = m
+				out = append(out, m)
+			}
+			if f.DueOn != nil && (m.Due.IsZero() || f.DueOn.Before(m.Due)) {
+				m.Due = *f.DueOn
+			}
+		}
+	}
+	all := make([]Milestone, len(out))
+	for i, m := range out {
+		all[i] = *m
+	}
+	return all
 }
 
 // OrgRepos lists every repo (owner/name) in your orgs, e.g. to pick one to

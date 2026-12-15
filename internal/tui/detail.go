@@ -1258,6 +1258,13 @@ func (d *detail) header(m *Model) []string {
 		sGreen.Render(fmt.Sprintf("+%d", pr.Additions)) + " " + sRed.Render(fmt.Sprintf("-%d", pr.Deletions)) + sDim.Render(fmt.Sprintf(" in %d files", pr.ChangedFiles)),
 		sDim.Render("opened " + agoText(pr.CreatedAt)),
 	}
+	if ms := pr.Milestone; ms.Title != "" {
+		l := sBlue.Render(ms.Title)
+		if !ms.Due.IsZero() {
+			l += sDim.Render(" " + dueText(ms.Due))
+		}
+		meta = append(meta, l)
+	}
 	reason := bucketStyle(d.item.Bucket).Render(d.item.Bucket.String()) + sDim.Render(": "+d.item.Reason)
 	if d.item.SlackLink != "" {
 		reason = ansi.SetHyperlink(d.item.SlackLink) + reason + ansi.ResetHyperlink()

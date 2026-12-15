@@ -178,6 +178,66 @@ func TestFocusAnyRepo(t *testing.T) {
 	a.want("fix: one")
 }
 
+// <space>fa lists the authors in the inbox and your orgs' members. Focusing
+// one fetches every open PR they have in your orgs, the ones you aren't on
+// included, with a summary of where they stand. It combines with a repo
+// focus, and esc stops it.
+func TestFocusAuthor(t *testing.T) {
+	release := pr("infra", 5, "chore: release", "alice")
+	release.Mergeable = "CONFLICTING"
+	login := requested(pr("web", 6, "feat: login", "alice"), "carol")
+	elsewhere := pr("lib", 7, "fix: outside your orgs", "alice")
+	elsewhere.Repository.NameWithOwner = "x/lib"
+	a := newApp(t, &fakeGitHub{PRs: []gh.PR{needsReview("api", 1, "fix: one"), requested(pr("api", 3, "fix: bobs", "bob"), "me")},
+		Others: []gh.PR{release, login, elsewhere}, Members: []gh.Person{{Login: "dave"}}},
+		func(c *config.Config) { c.Orgs = []string{"o"} })
+	a.resize(260, 40)
+	a.wantNot("chore: release")
+	a.keys("space", "f", "a")
+	a.want("Focus author", "alice", "bob", "dave")
+	a.paste("alice")
+	a.keys("enter")
+	a.want("chore: release", "feat: login", "fix: one", "UNCLAIMED",
+		"@alice · 3 open · 1 need you · 1 unclaimed · 1 conflicting · 1 with reviewers")
+	a.wantNot("fix: bobs", "fix: outside your orgs")
+	a.keys("space", "f", "r")
+	a.paste("infra")
+	a.keys("enter")
+	a.want("chore: release", "infra @alice · 1 open")
+	if l := a.list(); strings.Contains(l, "feat: login") || strings.Contains(l, "fix: one") {
+		t.Fatalf("infra and alice together list only infra#5:\n%s", l)
+	}
+	a.keys("esc")
+	a.want("fix: bobs")
+}
+
+// <space>fm lists the milestones in the inbox and the open ones in your
+// orgs. Focusing one fetches every open PR with that title in any repo and
+// any case, and the PR pane shows the milestone and its due date.
+func TestFocusMilestone(t *testing.T) {
+	due := time.Date(2027, 1, 9, 0, 0, 0, 0, time.UTC)
+	one := needsReview("api", 1, "fix: one")
+	one.Milestone = &gh.Milestone{Title: "Beta 2", DueOn: &due}
+	login := requested(pr("web", 6, "feat: login", "bob"), "carol")
+	login.Milestone = &gh.Milestone{Title: "beta 2"}
+	later := pr("web", 7, "feat: later", "bob")
+	later.Milestone = &gh.Milestone{Title: "Beta 3"}
+	a := newApp(t, &fakeGitHub{PRs: []gh.PR{one, needsReview("api", 2, "fix: two")}, Others: []gh.PR{login, later},
+		Repos: []string{"o/api", "o/web"}, Milestones: []gh.Milestone{{Title: "Beta 2", DueOn: &due}, {Title: "Launch"}}},
+		func(c *config.Config) { c.Orgs = []string{"o"} })
+	a.resize(260, 40)
+	a.keys("space", "f", "m")
+	a.want("Focus milestone", "Beta 2 due Jan 9", "Launch")
+	a.paste("beta 2")
+	a.keys("enter")
+	a.want("fix: one", "feat: login", "Beta 2 (due Jan 9) · 2 open · 1 need you · 1 with reviewers", "Beta 2 due Jan 9")
+	if l := a.list(); strings.Contains(l, "feat: later") || strings.Contains(l, "fix: two") {
+		t.Fatalf("Beta 2 lists only api#1 and web#6:\n%s", l)
+	}
+	a.keys("esc")
+	a.want("fix: two")
+}
+
 // A fork and its upstream share a name: the repo picker tells them apart,
 // focusing one shows only its PRs, and api#N is ambiguous between them.
 func TestForkAndUpstream(t *testing.T) {

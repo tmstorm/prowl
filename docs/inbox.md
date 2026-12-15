@@ -52,9 +52,13 @@ Inside each bucket PRs are sorted by type, fixes first and chores last, then by 
 
 The inbox groups PRs by status (their bucket) or by repo (`group_by`). Grouped by repo, each repo says how many of its PRs need you, and each PR shows its bucket instead of its repo.
 
-Focusing narrows the inbox to one repo, for when you're trying to get one repo merged, or to one commit type, and the two combine. With a repo in focus, the summary says where all its PRs stand: `api · 9 open · 2 need you · 1 unclaimed · 3 waiting on author · 2 approved, not merged · 1 draft`.
+Focusing narrows the inbox to one repo, for when you're trying to get one repo merged, to one author, for when you're trying to unblock them, to one milestone, or to one commit type, and they combine. With a repo, an author or a milestone in focus, the summary says where all their PRs stand: `api · 9 open · 2 need you · 1 unclaimed · 1 failing CI · 3 with reviewers · 2 waiting on author · 2 approved, not merged · 1 draft`.
 
 You can focus any repo in your orgs, not only those with PRs in your inbox. Focusing a repo you don't watch fetches all its open PRs until you clear the focus, so release day works without setting anything up.
+
+Focusing an author works the same way: prowl fetches every open PR they have in your orgs, including the ones you aren't on, until you clear the focus. Without `orgs`, it searches the owners of the repos in your inbox instead. PRs nobody was asked to review are unclaimed, and those someone else has are under watching.
+
+A milestone on GitHub belongs to one repo, so prowl matches milestones by title, in any case, across every repo in your orgs. Give a milestone the same name in each repo and focusing it shows all of its open PRs, with its earliest due date. The PR pane shows a PR's milestone next to its author.
 
 ## Watching a repo
 
