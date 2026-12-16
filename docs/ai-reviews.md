@@ -23,6 +23,12 @@ A review starts every reviewer at once, in the background. prowl checks the PR o
 
 You can also review with one agent you pick, run a [review profile](#review-profiles), write an [AI summary](#ai-summary), or copy a fix-these-findings prompt. Revising, chatting, updating the findings from a chat, cancelling and discarding act on one reviewer, and always continue that reviewer's own session. Cancelling stops a running review, which then fails with "cancelled". A cancelled revise leaves the review as it was. Discarding a review brings back that reviewer's previous run, if it has one. The keys are in [Agent keys](tui.md#agent-keys).
 
+## Usage limits
+
+A review shouldn't use up the Claude plan you work with. Before a review or revise starts, prowl reads `claude -p /usage`, which costs nothing, and doesn't start when your plan's 5-hour limit is `max_session_usage` percent used or more (`90` by default), or its weekly limit is `max_week_usage` percent used or more (also `90`). While the review runs, Claude Code reports usage as it goes, and prowl stops the review the moment either limit is reached. Stopped while reviewing, the review fails and says why. Stopped while verifying, prowl keeps the draft and notes that its findings went unverified. `0` turns a limit off. With an API key there are no plan limits, and prowl doesn't read Codex's yet, so neither stops. An AI summary is one short turn, so it is written anyway, with a warning when your plan is past a limit.
+
+A run can go a little past a limit: Claude Code reports usage after each response, so the response that crosses the limit is already spent.
+
 ## Findings
 
 Each reviewer gets a section with its findings, notes, the points others raised and draft replies. Every finding starts included in what gets posted; you can exclude any of them, keep only the must-fix ones, or include them all again.

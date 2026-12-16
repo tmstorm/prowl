@@ -86,6 +86,20 @@ func listOpt(section, title, key, help string, field func(c *config.Config) *[]s
 		set: func(c *config.Config, v string) error { *field(c) = splitList(v); return nil }}
 }
 
+// usageOpt is a percentage of a plan limit, 0 for off.
+func usageOpt(title, key, help string, field func(c *config.Config) *int) option {
+	return option{section: "Review agent", title: title, key: key, help: help, kind: optChoice, choices: []string{"0", "80", "90", "95", "97"},
+		get: func(c *config.Config) string { return strconv.Itoa(*field(c)) },
+		set: func(c *config.Config, v string) error {
+			n, err := strconv.Atoi(v)
+			if err != nil {
+				return fmt.Errorf("%s: %w", key, err)
+			}
+			*field(c) = n
+			return nil
+		}}
+}
+
 func durationOpt(section, title, key, help string, field func(c *config.Config) *config.Duration) option {
 	return option{section: section, title: title, key: key, help: help, kind: optText,
 		get: func(c *config.Config) string { return field(c).String() },
@@ -213,6 +227,10 @@ var options = []option{
 			c.Agent.EditExamples = n
 			return nil
 		}},
+	usageOpt("5-hour usage limit", "max_session_usage", "Stop AI reviews once your Claude plan's 5-hour limit is this many percent used: none starts, and a running one stops. 0 is off.",
+		func(c *config.Config) *int { return &c.Agent.MaxSessionUsage }),
+	usageOpt("Weekly usage limit", "max_week_usage", "Stop AI reviews once your Claude plan's weekly limit is this many percent used: none starts, and a running one stops. 0 is off.",
+		func(c *config.Config) *int { return &c.Agent.MaxWeekUsage }),
 	{section: "Review agent", title: "Chat window", key: "chat_mode", help: "How <leader>ci shows the agent: a floating popup, or fullscreen while prowl steps aside.", kind: optChoice, choices: []string{"popup", "fullscreen"},
 		show: func(*config.Config) bool { return floatingChat },
 		get:  func(c *config.Config) string { return c.ChatMode },

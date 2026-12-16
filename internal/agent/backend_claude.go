@@ -7,7 +7,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
+	"time"
+
+	"github.com/tmstorm/prowl/internal/platform"
 )
 
 // claudeBackend runs Claude Code (`claude -p`).
@@ -32,6 +37,38 @@ func (claudeBackend) SkillDirs() []string {
 		base = filepath.Join(home, ".claude")
 	}
 	return []string{filepath.Join(base, "skills")}
+}
+
+// Usage reads `claude -p /usage`, which Claude Code answers itself without a
+// model request. It prints text for people, so wording it doesn't recognize,
+// or no answer within usageTimeout, reads as unknown rather than failing the
+// review.
+func (claudeBackend) Usage(ctx context.Context) Usage {
+	ctx, cancel := context.WithTimeout(ctx, usageTimeout)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "claude", "-p", "/usage", "--no-session-persistence", "--setting-sources", claudeSettings, "--strict-mcp-config")
+	platform.KillGroup(cmd)
+	cmd.Env = CleanEnv()
+	out, _ := cmd.Output()
+	return Usage{Session: percent(claudeSessionUsage, out), Week: percent(claudeWeekUsage, out)}
+}
+
+// usageTimeout is how long Usage waits for Claude Code. A var so tests can
+// shorten it.
+var usageTimeout = 10 * time.Second
+
+var (
+	claudeSessionUsage = regexp.MustCompile(`(?m)^Current session: (\d+(?:\.\d+)?)% used`)
+	claudeWeekUsage    = regexp.MustCompile(`(?m)^Current week(?: \(all models\))?: (\d+(?:\.\d+)?)% used`)
+)
+
+func percent(re *regexp.Regexp, out []byte) float64 {
+	m := re.FindSubmatch(out)
+	if m == nil {
+		return 0
+	}
+	n, _ := strconv.ParseFloat(string(m[1]), 64)
+	return n
 }
 
 func (claudeBackend) Chat(t Turn) *exec.Cmd {
@@ -113,6 +150,16 @@ func (claudeBackend) Review(ctx context.Context, t Turn) (*result, string, error
 			} `json:"message"`
 			StructuredOutput *result `json:"structured_output"`
 			Model            string  `json:"model"`
+			RateLimit        struct {
+				Windows struct {
+					FiveHour struct {
+						Utilization float64 `json:"utilization"`
+					} `json:"five_hour"`
+					SevenDay struct {
+						Utilization float64 `json:"utilization"`
+					} `json:"seven_day"`
+				} `json:"unifiedWindows"`
+			} `json:"rate_limit_info"`
 		}
 		if json.Unmarshal(line, &ev) != nil {
 			return
@@ -122,6 +169,9 @@ func (claudeBackend) Review(ctx context.Context, t Turn) (*result, string, error
 			if ev.Subtype == "init" {
 				t.setModel(ev.Model)
 			}
+		case "rate_limit_event":
+			w := ev.RateLimit.Windows
+			t.setUsage(Usage{Session: 100 * w.FiveHour.Utilization, Week: 100 * w.SevenDay.Utilization})
 		case "assistant":
 			for _, c := range ev.Message.Content {
 				if c.Type == "tool_use" {

@@ -76,6 +76,8 @@ type Agent struct {
 	ReviewInstructions string            `toml:"review_instructions"`
 	AutoSummary        bool              `toml:"auto_summary"`
 	EditExamples       int               `toml:"edit_examples"`
+	MaxSessionUsage    int               `toml:"max_session_usage"`
+	MaxWeekUsage       int               `toml:"max_week_usage"`
 	Models             map[string]string `toml:"models"`
 	SummaryModels      map[string]string `toml:"summary_models"`
 	RunImages          map[string]string `toml:"run_images"`
@@ -354,7 +356,7 @@ func Default() Config {
 		GroupBy:          "status",
 		ChatMode:         "popup",
 		Bots:             []string{"github-actions"},
-		Agent:            Agent{Reviewers: []string{"claude"}, ShouldFix: true, Nits: true, RunCacheGB: 20, Perf: Perf{MustFix: 20}},
+		Agent:            Agent{Reviewers: []string{"claude"}, ShouldFix: true, Nits: true, MaxSessionUsage: 90, MaxWeekUsage: 90, RunCacheGB: 20, Perf: Perf{MustFix: 20}},
 	}
 }
 
@@ -635,6 +637,8 @@ func (c Config) Save() error {
 	}
 	boolean("# Write an AI summary of each PR as it first needs you (<leader>ca writes one\n# on demand either way).\n", "auto_summary", c.Agent.AutoSummary, d.Agent.AutoSummary)
 	set("# How many of your recent edits to agent drafts go into the review prompt\n# as examples of how you write (`prowl edits` shows them). 0 is off.\n", "edit_examples", fmt.Sprint(c.Agent.EditExamples), fmt.Sprint(d.Agent.EditExamples))
+	set("# Stop AI reviews once your Claude plan's 5-hour limit is this many percent\n# used: none starts, and a running one stops. 0 is off.\n", "max_session_usage", fmt.Sprint(c.Agent.MaxSessionUsage), fmt.Sprint(d.Agent.MaxSessionUsage))
+	set("# The same for the plan's weekly limit.\n", "max_week_usage", fmt.Sprint(c.Agent.MaxWeekUsage), fmt.Sprint(d.Agent.MaxWeekUsage))
 	set("# Most disk the run tool's caches may take, in GB (see [agent.run_images]).\n# Past it, prowl deletes the caches used longest ago. 0 is no limit.\n", "run_cache_gb", fmt.Sprint(c.Agent.RunCacheGB), fmt.Sprint(d.Agent.RunCacheGB))
 	w("# Model per agent. Missing: the agent's own default. Claude takes opus,\n# fable, sonnet, haiku or a model ID; Codex takes an OpenAI model name.\n[agent.models]\n")
 	mapLines(&b, c.Agent.Models, "# claude = \"opus\"\n")

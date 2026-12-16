@@ -18,6 +18,7 @@ const autoSummaryLimit = 3
 // Summary is an agent's plain-language summary of a PR at one commit.
 type Summary struct {
 	HeadOid, Text, Model string
+	Warning              string // set as it is written: your plan is past a usage limit you set
 }
 
 // Summary is a PR's AI summary, or nil when it has none.
@@ -49,8 +50,8 @@ func (co *Core) Summarize(ctx context.Context, key string) (Summary, error) {
 	if err != nil {
 		return Summary{}, err
 	}
-	sum, err := co.finishSummary(ctx, it, cfg)
-	return Summary{HeadOid: sum.HeadOid, Text: sum.Text, Model: sum.Model}, err
+	sum, warning, err := co.finishSummary(ctx, it, cfg)
+	return Summary{HeadOid: sum.HeadOid, Text: sum.Text, Model: sum.Model, Warning: warning}, err
 }
 
 // beginSummary marks a summary as being written.
@@ -74,10 +75,12 @@ func (co *Core) beginSummary(key string) (inbox.Item, config.Config, error) {
 	return it, co.cfg, nil
 }
 
-func (co *Core) finishSummary(ctx context.Context, it inbox.Item, cfg config.Config) (store.Summary, error) {
+// finishSummary writes and keeps the summary begun, and returns it with a
+// warning when your plan is past a usage limit you set.
+func (co *Core) finishSummary(ctx context.Context, it inbox.Item, cfg config.Config) (store.Summary, string, error) {
 	pr := it.PR
 	key := pr.Key()
-	sum, err := co.writeSummary(ctx, it, cfg)
+	sum, warning, err := co.writeSummary(ctx, it, cfg)
 	co.mu.Lock()
 	defer co.mu.Unlock()
 	delete(co.summarizing, key)
@@ -86,37 +89,41 @@ func (co *Core) finishSummary(ctx context.Context, it inbox.Item, cfg config.Con
 			co.summaryFailed = map[string]string{}
 		}
 		co.summaryFailed[key] = pr.HeadRefOid
-		return store.Summary{}, err
+		return store.Summary{}, "", err
 	}
 	delete(co.summaryFailed, key)
 	co.summaries[key] = sum
-	return sum, nil
+	return sum, warning, nil
 }
 
-func (co *Core) writeSummary(ctx context.Context, it inbox.Item, cfg config.Config) (store.Summary, error) {
+func (co *Core) writeSummary(ctx context.Context, it inbox.Item, cfg config.Config) (store.Summary, string, error) {
 	be, err := agent.For(cfg, "")
 	if err == nil {
 		err = be.Check()
 	}
 	if err != nil {
-		return store.Summary{}, err
+		return store.Summary{}, "", err
 	}
 	pr := it.PR
 	key := pr.Key()
 	diff, err := co.Diff(ctx, key, false)
 	if err != nil {
-		return store.Summary{}, fmt.Errorf("summarize %s: %w", key, err)
+		return store.Summary{}, "", fmt.Errorf("summarize %s: %w", key, err)
 	}
 	job := agent.Job{Repo: pr.Repository.NameWithOwner, Number: pr.Number, Title: pr.Title, Author: pr.Author.Name(), Body: pr.Body}
-	text, model, err := agent.Summarize(ctx, cfg, job, diff)
+	written, err := agent.Summarize(ctx, cfg, job, diff)
 	if err != nil {
-		return store.Summary{}, fmt.Errorf("summarize %s: %w", key, err)
+		return store.Summary{}, "", fmt.Errorf("summarize %s: %w", key, err)
 	}
-	sum := store.Summary{Key: key, HeadOid: pr.HeadRefOid, Text: text, Model: model, At: time.Now()}
+	sum := store.Summary{Key: key, HeadOid: pr.HeadRefOid, Text: written.Text, Model: written.Model, At: time.Now()}
 	if err := co.st.SaveSummary(sum); err != nil {
-		return store.Summary{}, err
+		return store.Summary{}, "", err
 	}
-	return sum, nil
+	var warning string
+	if written.OverLimit != nil {
+		warning = "summarized " + key + ", but " + written.OverLimit.Error()
+	}
+	return sum, warning, nil
 }
 
 // autoSummaries starts summaries, with auto_summary on, for PRs that need
@@ -148,8 +155,8 @@ func (co *Core) autoSummaries(ctx context.Context) {
 			continue
 		}
 		go func() {
-			_, err := co.finishSummary(ctx, it, cfg)
-			co.emit(Event{Kind: SummaryChanged, Key: key, Err: err})
+			_, warning, err := co.finishSummary(ctx, it, cfg)
+			co.emit(Event{Kind: SummaryChanged, Key: key, Warning: warning, Err: err})
 		}()
 	}
 }

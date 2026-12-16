@@ -15,18 +15,26 @@ const summarySchema = `{"type":"object","properties":{"summary":{"type":"string"
 // diffLimit caps how much of a PR's diff goes into a summary prompt.
 const diffLimit = 150_000
 
+// Summary is what Summarize wrote.
+type Summary struct {
+	Text, Model string
+	// OverLimit says the plan was at or past a usage limit you set. A
+	// summary is one short turn, so it is written anyway.
+	OverLimit error
+}
+
 // Summarize asks the main reviewer for a plain-language summary of a PR:
 // what it does, the notable changes, and what deserves a careful look. It is
 // one turn with the diff in the prompt, in an empty directory, so it is quick
-// and needs no checkout. It returns the markdown and the model that wrote it.
-func Summarize(ctx context.Context, cfg config.Config, j Job, diff string) (string, string, error) {
+// and needs no checkout.
+func Summarize(ctx context.Context, cfg config.Config, j Job, diff string) (Summary, error) {
 	be, err := For(cfg, "")
 	if err != nil {
-		return "", "", err
+		return Summary{}, err
 	}
 	dir, err := os.MkdirTemp("", "prowl-summary-")
 	if err != nil {
-		return "", "", fmt.Errorf("summary dir: %w", err)
+		return Summary{}, fmt.Errorf("summary dir: %w", err)
 	}
 	defer os.RemoveAll(dir)
 	cut := ""
@@ -52,10 +60,14 @@ Write markdown with three parts, and nothing else:
 Be concise. No praise, no review findings, no verdict.
 `, j.Number, j.Repo, j.Title, j.Author, j.Body, diff, cut)
 	model := cfg.Agent.SummaryModel(be.Name())
-	used := model
-	res, _, err := be.Review(ctx, Turn{Key: j.Key(), Dir: dir, Prompt: prompt, Model: model, Schema: summarySchema, SetModel: func(m string) { used = m }})
+	sum := Summary{Model: model}
+	res, _, err := be.Review(ctx, Turn{Key: j.Key(), Dir: dir, Prompt: prompt, Model: model, Schema: summarySchema,
+		SetModel: func(m string) { sum.Model = m },
+		SetUsage: func(u Usage) { sum.OverLimit = overLimit(cfg.Agent, be.Name(), u) },
+	})
 	if err != nil {
-		return "", "", fmt.Errorf("summarize %s#%d: %w", j.Repo, j.Number, err)
+		return Summary{}, fmt.Errorf("summarize %s#%d: %w", j.Repo, j.Number, err)
 	}
-	return strings.TrimSpace(res.Summary), used, nil
+	sum.Text = strings.TrimSpace(res.Summary)
+	return sum, nil
 }

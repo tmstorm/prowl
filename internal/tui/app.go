@@ -574,7 +574,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case core.LocalsChanged:
 			m.applyPR(prRefreshedMsg{})
 		case core.SummaryChanged:
-			m.summaryDone(msg.Key, msg.Err)
+			m.summaryDone(msg.Key, msg.Warning, msg.Err)
 		case core.AuthChanged:
 			if p, ok := m.popup.(*accountsPopup); ok {
 				p.loading = false
@@ -619,7 +619,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.refreshPR(msg.key)
 
 	case summaryMsg:
-		m.summaryDone(msg.key, msg.err)
+		m.summaryDone(msg.key, msg.warning, msg.err)
 		return m, nil
 
 	case prRefreshedMsg:
@@ -2026,8 +2026,8 @@ func (m *Model) submitted(msg submittedMsg) tea.Cmd {
 }
 
 type summaryMsg struct {
-	key string
-	err error
+	key, warning string
+	err          error
 }
 
 // startSummary has the main agent write a plain-language summary of a PR.
@@ -2042,15 +2042,19 @@ func (m *Model) startSummary(it core.PR) tea.Cmd {
 	}
 	co := m.core
 	return tea.Batch(m.startAnim(), func() tea.Msg {
-		_, err := co.Summarize(context.Background(), key)
-		return summaryMsg{key, err}
+		sum, err := co.Summarize(context.Background(), key)
+		return summaryMsg{key, sum.Warning, err}
 	})
 }
 
-// summaryDone shows a summary that was written, or why it wasn't.
-func (m *Model) summaryDone(key string, err error) {
-	if err != nil {
+// summaryDone shows a summary that was written, or why it wasn't, and a
+// warning that came with it.
+func (m *Model) summaryDone(key, warning string, err error) {
+	switch {
+	case err != nil:
 		m.fail(err.Error())
+	case warning != "":
+		m.fail(warning)
 	}
 	if d := m.details[key]; d != nil {
 		d.setSummary(m.core.Summary(key), false)
