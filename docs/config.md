@@ -60,6 +60,7 @@ These go under `[agent]`. See [AI reviews](ai-reviews.md).
 | `review_instructions` | built in | what to look for and how to write it |
 | `auto_summary` | `false` | write an AI summary of each PR as it first needs you |
 | `edit_examples` | `0` | your recent rewrites of drafts fed into reviews as examples |
+| `max_session_usage`, `max_week_usage` | `90` | stop AI reviews once your Claude plan's 5-hour or weekly limit is this many percent used; `0` is off. See [Usage limits](ai-reviews.md#usage-limits) |
 | `[agent.models]`, `[agent.summary_models]` | each agent's default | model per agent, for reviews and for summaries |
 | `[agent.run_images]` | none | container image per repo (`owner/name`, `"*"` for the rest) for the agent's `run` tool; see [Running tests](ai-reviews.md#running-tests) |
 | `run_cache_gb` | `20` | most disk the `run` tool's caches may take, in GB; past it the caches used longest ago go. `0` is no limit |

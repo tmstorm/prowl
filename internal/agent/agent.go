@@ -518,6 +518,11 @@ func Run(ctx context.Context, cfg config.Config, st *store.Store, c *gh.Client, 
 		return err
 	}
 	r.be = be
+	if a := cfg.Agent; a.MaxSessionUsage > 0 || a.MaxWeekUsage > 0 {
+		if err := overLimit(r.cfg.Agent, be.Name(), be.Usage(ctx)); err != nil {
+			return r.fail(err)
+		}
+	}
 	r.wt = r.j.Dir
 	if r.wt == "" {
 		_ = st.SetRunActivity(r.id, "preparing worktree")
@@ -551,6 +556,7 @@ type jobRun struct {
 	started time.Time
 	phase   string            // what the run is doing, for a failure's log line
 	exts    []reviewExtension // what the extensions found on this head
+	usage   error             // errUsage once the plan crossed a limit you set
 }
 
 // kind is "revise" for a revise or sync, else "review", for log lines.
@@ -605,15 +611,22 @@ func (r *jobRun) fail(err error) error {
 }
 
 // turn runs one agent turn. Once you cancel the run, or stop prowl review,
-// it returns errCancelled.
+// it returns errCancelled. Once the plan crosses a usage limit it returns
+// errUsage, but keeps a turn that finished before prowl stopped it, since
+// that work is already paid for.
 func (r *jobRun) turn(ctx context.Context, input, session, phase string) (*result, string, error) {
 	if ctx.Err() != nil {
 		return nil, "", errCancelled
+	}
+	if r.usage != nil {
+		return nil, "", r.usage
 	}
 	_ = r.st.SetRunActivity(r.id, phase)
 	r.phase = phase
 	start := time.Now()
 	defer func() { r.log.Info("turn done", "phase", phase, "took", since(start)) }()
+	ctx, stop := context.WithCancelCause(ctx)
+	defer stop(nil)
 	res, session, err := r.be.Review(ctx, Turn{
 		Key: r.key, Dir: r.wt, Prompt: input, Session: session, Model: r.cfg.Agent.Model(r.be.Name()),
 		System:      severityRules,
@@ -622,11 +635,39 @@ func (r *jobRun) turn(ctx context.Context, input, session, phase string) (*resul
 		ToolServer:  r.tools,
 		Activity:    func(s string) { _ = r.st.SetRunActivity(r.id, phase+": "+s) },
 		SetModel:    func(m string) { _ = r.st.SetRunModel(r.id, m) },
+		SetUsage: func(u Usage) {
+			if err := overLimit(r.cfg.Agent, r.be.Name(), u); err != nil {
+				r.usage = err
+				stop(err)
+			}
+		},
 	})
+	if r.usage != nil {
+		if res != nil && err == nil {
+			return res, session, nil
+		}
+		return nil, "", r.usage
+	}
 	if ctx.Err() != nil {
 		return nil, "", errCancelled
 	}
 	return res, session, err
+}
+
+// errUsage stops a review that would take the agent's plan past a limit
+// you set, so the review doesn't leave you without usage of your own.
+var errUsage = errors.New("usage limit")
+
+// overLimit is errUsage when u, the usage of the named agent's plan, is at
+// or past max_session_usage or max_week_usage.
+func overLimit(a config.Agent, agent string, u Usage) error {
+	if a.MaxSessionUsage > 0 && u.Session >= float64(a.MaxSessionUsage) {
+		return fmt.Errorf("%w: %s's 5-hour limit is %.0f%% used, at or past max_session_usage = %d", errUsage, Title(agent), u.Session, a.MaxSessionUsage)
+	}
+	if a.MaxWeekUsage > 0 && u.Week >= float64(a.MaxWeekUsage) {
+		return fmt.Errorf("%w: %s's weekly limit is %.0f%% used, at or past max_week_usage = %d", errUsage, Title(agent), u.Week, a.MaxWeekUsage)
+	}
+	return nil
 }
 
 // severityRules goes in the system prompt. The agent loads the reader's own
@@ -749,6 +790,9 @@ func (r *jobRun) review(ctx context.Context) error {
 	final, sid2, err := r.turn(ctx, verify, session, "verifying findings")
 	if errors.Is(err, errCancelled) {
 		return r.fail(err)
+	}
+	if errors.Is(err, errUsage) {
+		r.note("note", "verifying stopped, so these findings are unverified: "+err.Error())
 	}
 	if err != nil || final == nil {
 		final, sid2 = first, sid

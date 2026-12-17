@@ -25,12 +25,13 @@ import (
 // Accounts popup and the logout warnings work for any agent.
 type commandBackend struct{ command, login, status string }
 
-func (commandBackend) Name() string        { return "command" }
-func (commandBackend) Resumes() bool       { return false }
-func (commandBackend) ChatQuit() string    { return "" }
-func (commandBackend) Models() []string    { return []string{""} }
-func (commandBackend) SkillDirs() []string { return nil }
-func (commandBackend) Chat(Turn) *exec.Cmd { return nil }
+func (commandBackend) Name() string                { return "command" }
+func (commandBackend) Resumes() bool               { return false }
+func (commandBackend) ChatQuit() string            { return "" }
+func (commandBackend) Models() []string            { return []string{""} }
+func (commandBackend) SkillDirs() []string         { return nil }
+func (commandBackend) Chat(Turn) *exec.Cmd         { return nil }
+func (commandBackend) Usage(context.Context) Usage { return Usage{} }
 
 func (b commandBackend) Check() error {
 	if strings.TrimSpace(b.command) == "" {

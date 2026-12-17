@@ -26,6 +26,7 @@ type Turn struct {
 	Schema      string   // the JSON Schema the answer must match
 	Activity    func(string)
 	SetModel    func(string)
+	SetUsage    func(Usage) // the agent reported how much of its plan's limits is used
 }
 
 func (t Turn) activity(s string) {
@@ -44,6 +45,19 @@ func (t Turn) setModel(s string) {
 	if t.SetModel != nil && s != "" {
 		t.SetModel(s)
 	}
+}
+
+func (t Turn) setUsage(u Usage) {
+	if t.SetUsage != nil {
+		t.SetUsage(u)
+	}
+}
+
+// Usage is how much of the agent's plan limits is used, in percent. Zero is
+// unused, or unknown: an API key has no such limits, and an agent may not say.
+type Usage struct {
+	Session float64 // the 5-hour window
+	Week    float64 // the weekly window, all models
 }
 
 // Backend is a coding agent prowl can run reviews with.
@@ -72,6 +86,9 @@ type Backend interface {
 	// command that logs it in (nil if prowl can't).
 	Auth() Auth
 	Login() *exec.Cmd
+	// Usage reports how much of the plan's limits is used, without spending
+	// any of it.
+	Usage(ctx context.Context) Usage
 }
 
 // Names lists the supported backends.

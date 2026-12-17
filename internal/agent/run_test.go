@@ -3,11 +3,13 @@ package agent_test
 import (
 	"bytes"
 	"context"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -138,6 +140,7 @@ printf '%s\n' "$2" | sed -E 's/^display notification "(.*)" with title .*/\1/' >
 `), 0o755)
 	_ = os.WriteFile(filepath.Join(bin, "claude"), []byte(`#!/bin/sh
 d="$(dirname "$0")"
+case "$*" in "-p /usage"*) echo >> "$d/usage-asked"; cat "$d/usage" 2>/dev/null; exit 0 ;; esac
 printf '%s\n' "$@" >> "$d/args"
 echo "$PROWL_REVIEW" >> "$d/env"
 echo '=== turn' >> "$d/prompts"
@@ -398,6 +401,125 @@ func TestCancelReview(t *testing.T) {
 	}
 	if ok, _ := st.CancelRun(id); ok {
 		t.Error("cancelled a run that had ended")
+	}
+}
+
+// usageOutput is what `claude -p /usage` prints, as Claude Code 2.1 does.
+func usageOutput(session, week int) string {
+	return fmt.Sprintf(`You are currently using your subscription to power your Claude Code usage
+
+Current session: %d%% used · 1h 32m of 5h · resets Dec 16, 7pm (UTC)
+Current week (all models): %d%% used · day 6 of 7 · resets Dec 18, 12pm (UTC)
+Current week (Fable): 0%% used · resets Dec 18, 12pm (UTC)
+`, session, week)
+}
+
+// A review doesn't start while the plan's 5-hour or weekly limit is at or
+// past what you set, and you hear why. With both limits off prowl doesn't
+// ask.
+func TestUsageLimitBeforeReview(t *testing.T) {
+	for _, tc := range []struct{ usage, want string }{
+		{usageOutput(91, 40), "5-hour limit is 91% used"},
+		{usageOutput(10, 95), "weekly limit is 95% used"},
+	} {
+		st, roots, bin, head := setupRun(t)
+		_ = os.WriteFile(filepath.Join(bin, "usage"), []byte(tc.usage), 0o644)
+		cfg := config.Default()
+		cfg.RepoRoots = []string{roots}
+		cfg.Agent.MaxWeekUsage = 95
+		err := agent.Run(t.Context(), cfg, st, nil, agent.Job{Repo: "o/api", Number: 7, Base: "main", Head: head, Agent: "claude"})
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Fatalf("run ended with %v, want %q", err, tc.want)
+		}
+		if _, err := os.Stat(agent.WorktreePath("o/api", 7, "claude")); err == nil {
+			t.Error("the review started anyway")
+		}
+		if r := latestRun(t, st, "claude"); r.Status != "failed" || !strings.Contains(r.Error, tc.want) {
+			t.Errorf("stored run: %s %q", r.Status, r.Error)
+		}
+		if n := read(filepath.Join(bin, "notified")); !strings.Contains(n, tc.want) {
+			t.Errorf("notified: %q", n)
+		}
+	}
+
+	st, roots, bin, head := setupRun(t)
+	_ = os.WriteFile(filepath.Join(bin, "usage"), []byte("Current session: 99% used\n"), 0o644)
+	cfg := config.Default()
+	cfg.RepoRoots = []string{roots}
+	cfg.Agent.MaxSessionUsage, cfg.Agent.MaxWeekUsage = 0, 0
+	if err := agent.Run(t.Context(), cfg, st, nil, agent.Job{Repo: "o/api", Number: 7, Base: "main", Head: head, Agent: "claude"}); err != nil {
+		t.Fatalf("with the limits off: %v", err)
+	}
+	if read(filepath.Join(bin, "usage-asked")) != "" {
+		t.Error("asked for usage with the limits off")
+	}
+}
+
+// A review stops as soon as the agent reports usage past a limit. Stopped
+// while reviewing, the run fails; stopped while verifying, the draft is kept
+// and its note says it went unverified. A turn that finished as the limit
+// was crossed is kept, and the next turn doesn't start.
+func TestUsageLimitDuringReview(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the agent is a shell script")
+	}
+	const over = `{"type":"rate_limit_event","rate_limit_info":{"status":"allowed","resetsAt":1797476400,"rateLimitType":"five_hour","overageStatus":"rejected","overageDisabledReason":"org_level_disabled","isUsingOverage":false,"unifiedWindows":{"five_hour":{"utilization":0.2,"resetsAt":1797476400,"status":"allowed"},"seven_day":{"utilization":0.93,"resetsAt":1797624000,"status":"allowed_warning"}},"usageScopes":{"others":{}}},"session_id":"s1"}`
+	st, roots, bin, head := setupRun(t)
+	_ = os.WriteFile(filepath.Join(bin, "claude"), []byte(`#!/bin/sh
+case "$*" in "-p /usage"*|auth*) exit 0 ;; esac
+cat >/dev/null
+echo '`+over+`'
+sleep 60
+`), 0o755)
+	cfg := config.Default()
+	cfg.RepoRoots = []string{roots}
+	start := time.Now()
+	err := agent.Run(t.Context(), cfg, st, nil, agent.Job{Repo: "o/api", Number: 7, Base: "main", Head: head, Agent: "claude"})
+	if err == nil || !strings.Contains(err.Error(), "weekly limit is 93% used") || time.Since(start) > 30*time.Second {
+		t.Fatalf("run ended with %v after %s", err, time.Since(start))
+	}
+	if r := latestRun(t, st, "claude"); r.Status != "failed" {
+		t.Errorf("stored run: %s %q", r.Status, r.Error)
+	}
+
+	st, roots, bin, head = setupRun(t)
+	_ = os.WriteFile(filepath.Join(bin, "claude"), []byte(`#!/bin/sh
+case "$*" in "-p /usage"*|auth*) exit 0 ;; esac
+cat >/dev/null
+case "$*" in *--resume*) echo '`+over+`'; sleep 60 ;; esac
+echo '{"type":"result","session_id":"s1","structured_output":`+review+`}'
+`), 0o755)
+	cfg.RepoRoots = []string{roots}
+	if err := agent.Run(t.Context(), cfg, st, nil, agent.Job{Repo: "o/api", Number: 7, Base: "main", Head: head, Agent: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	if r := latestRun(t, st, "claude"); r.Status != "done" || len(r.Findings) != 1 {
+		t.Fatalf("stored run: %s %+v", r.Status, r.Findings)
+	}
+	log, _ := st.Notes("o/api#7", "claude")
+	if !slices.ContainsFunc(log, func(n store.Note) bool { return strings.Contains(n.Text, "unverified") }) {
+		t.Errorf("no note that the findings are unverified: %+v", log)
+	}
+
+	st, roots, bin, head = setupRun(t)
+	_ = os.WriteFile(filepath.Join(bin, "claude"), []byte(`#!/bin/sh
+case "$*" in "-p /usage"*|auth*) exit 0 ;; esac
+cat >/dev/null
+echo turn >> "$(dirname "$0")/turns"
+echo '`+over+`'
+echo '{"type":"result","session_id":"s1","structured_output":`+review+`}'
+sleep 60
+`), 0o755)
+	cfg.RepoRoots = []string{roots}
+	start = time.Now()
+	if err := agent.Run(t.Context(), cfg, st, nil, agent.Job{Repo: "o/api", Number: 7, Base: "main", Head: head, Agent: "claude"}); err != nil || time.Since(start) > 30*time.Second {
+		t.Fatalf("a turn that finished as it crossed the limit: %v after %s", err, time.Since(start))
+	}
+	if r := latestRun(t, st, "claude"); r.Status != "done" || len(r.Findings) != 1 {
+		t.Fatalf("stored run: %s %+v", r.Status, r.Findings)
+	}
+	if turns := read(filepath.Join(bin, "turns")); turns != "turn\n" {
+		t.Errorf("verified past the limit: %q", turns)
 	}
 }
 

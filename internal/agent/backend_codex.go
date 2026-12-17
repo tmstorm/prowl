@@ -22,6 +22,9 @@ func (codexBackend) Name() string     { return "codex" }
 func (codexBackend) Resumes() bool    { return true }
 func (codexBackend) ChatQuit() string { return "/quit" }
 
+// Usage is unknown: prowl doesn't read Codex's limits yet.
+func (codexBackend) Usage(context.Context) Usage { return Usage{} }
+
 // Models are the models Codex offers in its own picker, from its catalog.
 func (codexBackend) Models() []string {
 	out, err := exec.Command("codex", "debug", "models").Output()

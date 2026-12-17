@@ -685,6 +685,29 @@ func TestSummarize(t *testing.T) {
 	}
 }
 
+// A summary written while the plan is past a usage limit is kept, and
+// warns you.
+func TestSummaryPastUsageLimit(t *testing.T) {
+	fake := &ghtest.GitHub{PRs: []gh.PR{ghtest.Requested(ghtest.PR("api", 7, "fix: crash", "alice"), "me")}, Diffs: map[int]string{7: "diff --git a/a.go b/a.go\n"}}
+	co, _ := newCore(t, fake)
+	refresh(t, co)
+	bin := t.TempDir()
+	_ = os.WriteFile(filepath.Join(bin, "claude"), []byte(`#!/bin/sh
+case "$1" in auth) echo '{"loggedIn":true}'; exit;; esac
+cat > /dev/null
+echo '{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"five_hour":{"utilization":0.92},"seven_day":{"utilization":0.4}}}}'
+echo '{"type":"result","session_id":"x","structured_output":{"summary":"Adds retries."}}'
+`), 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	sum, err := co.Summarize(t.Context(), "o/api#7")
+	if err != nil || sum.Text != "Adds retries." || !strings.Contains(sum.Warning, "5-hour limit is 92% used") {
+		t.Fatalf("summary: %v %+v", err, sum)
+	}
+	if co.Summary("o/api#7") == nil {
+		t.Fatal("the summary isn't kept")
+	}
+}
+
 // With auto_summary on, Run writes the summary of a PR that needs you and
 // reports it. A summary that fails isn't tried again until the PR changes.
 func TestAutoSummary(t *testing.T) {
@@ -980,7 +1003,7 @@ func TestLocalReview(t *testing.T) {
 	co, st := newCore(t, fake)
 	bin := t.TempDir()
 	_ = os.WriteFile(filepath.Join(bin, "claude"), []byte(`#!/bin/sh
-case "$1" in auth) echo '{"loggedIn":true}'; exit;; esac
+case "$1 $2" in auth*) echo '{"loggedIn":true}'; exit;; "-p /usage") exit;; esac
 d="$(dirname "$0")"
 pwd >> "$d/dirs"
 echo "$@" >> "$d/args"

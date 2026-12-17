@@ -3,8 +3,10 @@ package agent_test
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/tmstorm/prowl/internal/agent"
 	"github.com/tmstorm/prowl/internal/config"
@@ -227,5 +229,19 @@ func TestCleanEnv(t *testing.T) {
 	env := strings.Join(agent.CleanEnv(), "\n")
 	if strings.Contains(env, "CLAUDECODE=") || strings.Contains(env, "CLAUDE_CODE_CHILD_SESSION=") || strings.Contains(env, "CLAUDE_CODE_MESSAGING_X=") || !strings.Contains(env, "KEEP_ME=1") {
 		t.Fatalf("env:\n%s", env)
+	}
+}
+
+// A claude that doesn't answer /usage in time reads as unknown usage, and
+// doesn't hold up the review.
+func TestUsageTimeout(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the agent is a shell script")
+	}
+	fakeBin(t, "claude", "sleep 60\n")
+	agent.SetUsageTimeout(t, 200*time.Millisecond)
+	start := time.Now()
+	if u := backend(t, "claude").Usage(t.Context()); u != (agent.Usage{}) || time.Since(start) > 10*time.Second {
+		t.Fatalf("usage %+v after %s", u, time.Since(start))
 	}
 }

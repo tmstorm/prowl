@@ -22,6 +22,7 @@ type Event struct {
 	Kind    EventKind
 	Changes []PR   // InboxChanged: what changed, as Refresh returns it
 	Key     string // SummaryChanged: the PR
+	Warning string // SummaryChanged: written, but your plan is past a usage limit you set
 	Err     error  // InboxChanged, SummaryChanged, ConfigChanged: what failed
 }
 
