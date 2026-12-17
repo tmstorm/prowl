@@ -348,6 +348,9 @@ type Finding struct {
 	Body     string `json:"body"`
 	Excluded bool   `json:"excluded,omitempty"`
 	Posted   bool   `json:"posted,omitempty"` // went out in a GitHub review
+	// Dismissed is why it was dismissed with prowl dismiss, for you and the
+	// next review.
+	Dismissed string `json:"dismissed,omitempty"`
 	// ExtensionID is the extension finding this is, e.g. perf-1.
 	ExtensionID string `json:"extension_id,omitempty"`
 }

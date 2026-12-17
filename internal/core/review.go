@@ -252,6 +252,7 @@ type Finding struct {
 	Line             int
 	Title, Body      string
 	Excluded, Posted bool
+	Dismissed        string // why it was dismissed with prowl dismiss
 }
 
 type Severity string
@@ -300,7 +301,7 @@ func reviewOf(r *store.Run) *Review {
 		ActionReason: r.ActionReason, Origin: r.Origin}
 	for _, f := range r.Findings {
 		out.Findings = append(out.Findings, Finding{Severity: Severity(f.Severity), Rule: f.Rule, Path: f.Path, Line: f.Line,
-			Title: f.Title, Body: f.Body, Excluded: f.Excluded, Posted: f.Posted})
+			Title: f.Title, Body: f.Body, Excluded: f.Excluded, Posted: f.Posted, Dismissed: f.Dismissed})
 	}
 	for _, rp := range r.Replies {
 		out.Replies = append(out.Replies, ThreadReply(rp))
@@ -315,7 +316,7 @@ func storedFindings(findings []Finding) []store.Finding {
 	var out []store.Finding
 	for _, f := range findings {
 		out = append(out, store.Finding{Severity: string(f.Severity), Rule: f.Rule, Path: f.Path, Line: f.Line,
-			Title: f.Title, Body: f.Body, Excluded: f.Excluded, Posted: f.Posted})
+			Title: f.Title, Body: f.Body, Excluded: f.Excluded, Posted: f.Posted, Dismissed: f.Dismissed})
 	}
 	return out
 }
@@ -640,14 +641,118 @@ func (co *Core) Discard(runID int64) error {
 	return nil
 }
 
+// asBeforeDismissal is copies of runs with the findings dismissed for reason
+// live again, so Combine groups them as Dismiss did.
+func asBeforeDismissal(runs []*Review, reason string) []*Review {
+	out := make([]*Review, len(runs))
+	for i, r := range runs {
+		c := *r
+		c.Findings = slices.Clone(r.Findings)
+		for j := range c.Findings {
+			if c.Findings[j].Dismissed == reason {
+				c.Findings[j].Excluded = false
+			}
+		}
+		out[i] = &c
+	}
+	return out
+}
+
 // SetExcluded includes a finding in what gets posted, or leaves it out.
+// Including a dismissed finding again undoes the dismissal of the findings
+// other reviewers agreed with it on, which Dismiss left out with it.
 func (co *Core) SetExcluded(runID int64, finding int, excluded bool) error {
-	return co.editFindings(func(r *Review) bool { return r.ID == runID }, func(i int, f Finding) bool {
-		if i == finding {
+	undo := map[int64][]int{runID: {finding}}
+	co.mu.Lock()
+	for _, runs := range co.runs {
+		i := slices.IndexFunc(runs, func(r *Review) bool { return r.ID == runID })
+		if i < 0 || excluded || finding >= len(runs[i].Findings) || runs[i].Findings[finding].Dismissed == "" {
+			continue
+		}
+		reason := runs[i].Findings[finding].Dismissed
+		entry := -1
+		dismissed := map[int]map[int64][]int{}
+		combine(asBeforeDismissal(Current(runs), reason), true, func(r *Review, j, into int) {
+			switch {
+			case r.ID == runID:
+				if j == finding {
+					entry = into
+				}
+			case r.Findings[j].Dismissed == reason:
+				if dismissed[into] == nil {
+					dismissed[into] = map[int64][]int{}
+				}
+				dismissed[into][r.ID] = append(dismissed[into][r.ID], j)
+			}
+		})
+		for id, js := range dismissed[entry] {
+			undo[id] = append(undo[id], js...)
+		}
+	}
+	co.mu.Unlock()
+	return co.editFindings(func(r *Review) bool { return undo[r.ID] != nil }, func(r *Review, i int, f Finding) bool {
+		if r.ID == runID && i == finding {
 			return excluded
+		}
+		if slices.Contains(undo[r.ID], i) {
+			return false
 		}
 		return f.Excluded
 	})
+}
+
+// Dismiss leaves out finding n of key's current reviews, numbered as
+// FindingsMarkdown numbers them (a finding left out keeps its number), and the findings other reviewers agree with
+// it on. reason says why, to you in each reviewer's notes and to the next
+// review, so it doesn't raise the finding again. Only you may dismiss a
+// must-fix: byYou is true when you ran it in a terminal rather than your
+// coding agent.
+func Dismiss(st *store.Store, key string, n int, reason string, byYou bool) (Finding, error) {
+	reviews, _, err := ReviewsOf(st, key)
+	if err != nil {
+		return Finding{}, err
+	}
+	cur := Current(reviews)
+	combined := Combine(cur, true)
+	if n < 1 || n > len(combined) {
+		return Finding{}, fmt.Errorf("%s has no finding %d; prowl findings numbers them", key, n)
+	}
+	f := combined[n-1]
+	if f.Excluded {
+		return f, fmt.Errorf("finding %d is already left out", n)
+	}
+	if f.Severity == MustFix && !byYou {
+		return f, fmt.Errorf("finding %d is must-fix, so only the user can dismiss it: ask them, and they can run prowl dismiss in their own terminal or leave it out in prowl", n)
+	}
+	who := "your agent"
+	if byYou {
+		who = "you"
+	}
+	same := func(g Finding) bool { return g.Path == f.Path && g.Line == f.Line && g.Title == f.Title }
+	for _, r := range cur {
+		if !r.Finished() {
+			continue
+		}
+		raised := slices.ContainsFunc(r.Findings, func(g Finding) bool { return !g.Excluded && same(g) })
+		changed := false
+		for i, g := range r.Findings {
+			if g.Excluded || !(same(g) || !raised && Agree(f, g)) {
+				continue
+			}
+			r.Findings[i].Excluded, r.Findings[i].Dismissed = true, reason
+			changed = true
+		}
+		if !changed {
+			continue
+		}
+		if err := st.SaveFindings(r.ID, storedFindings(r.Findings)); err != nil {
+			return f, fmt.Errorf("save findings: %w", err)
+		}
+		if err := st.AddNote(key, r.Reviewer(), "note", fmt.Sprintf("%s dismissed %q: %s", who, f.Title, reason)); err != nil {
+			return f, err
+		}
+	}
+	return f, nil
 }
 
 // MustFixOnly leaves out every finding of a PR's current reviews that isn't
@@ -659,13 +764,13 @@ func (co *Core) MustFixOnly(key string, on bool) error {
 		ids = append(ids, r.ID)
 	}
 	co.mu.Unlock()
-	return co.editFindings(func(r *Review) bool { return slices.Contains(ids, r.ID) }, func(_ int, f Finding) bool {
+	return co.editFindings(func(r *Review) bool { return slices.Contains(ids, r.ID) }, func(_ *Review, _ int, f Finding) bool {
 		return on && f.Severity != MustFix
 	})
 }
 
 // editFindings sets Excluded on the findings of the runs that match.
-func (co *Core) editFindings(match func(*Review) bool, excluded func(int, Finding) bool) error {
+func (co *Core) editFindings(match func(*Review) bool, excluded func(*Review, int, Finding) bool) error {
 	co.mu.Lock()
 	defer co.mu.Unlock()
 	for _, runs := range co.runs {
@@ -674,7 +779,10 @@ func (co *Core) editFindings(match func(*Review) bool, excluded func(int, Findin
 				continue
 			}
 			for i := range r.Findings {
-				r.Findings[i].Excluded = excluded(i, r.Findings[i])
+				r.Findings[i].Excluded = excluded(r, i, r.Findings[i])
+				if !r.Findings[i].Excluded {
+					r.Findings[i].Dismissed = ""
+				}
 			}
 			if err := co.st.SaveFindings(r.ID, storedFindings(r.Findings)); err != nil {
 				return fmt.Errorf("save findings: %w", err)

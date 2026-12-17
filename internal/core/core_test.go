@@ -1617,3 +1617,199 @@ func TestReviewsOf(t *testing.T) {
 		t.Fatalf("notes = %v", notes)
 	}
 }
+
+// Dismissing a finding leaves it out of every current review that raised
+// it, records why where you and the next review see it, and numbers findings
+// as prowl findings does. Only you can dismiss a must-fix.
+func TestDismiss(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	key := "local:o/api@feat/x"
+	claude, _ := st.StartRun(key, "abc", "claude", "", 0)
+	_ = st.FinishRun(claude, "s1", "", "", []store.Finding{
+		{Severity: "must-fix", Path: "a.go", Line: 3, Title: "A panics"},
+		{Severity: "should-fix", Title: "Two unrelated features"},
+	})
+	codex, _ := st.StartRun(key, "abc", "codex", "", 0)
+	_ = st.FinishRun(codex, "s2", "", "", []store.Finding{{Severity: "nit", Title: "Two unrelated features"}})
+
+	number := func(title string) int {
+		reviews, _, _ := core.ReviewsOf(st, key)
+		return slices.IndexFunc(core.Combine(core.Current(reviews), true), func(f core.Finding) bool { return f.Title == title }) + 1
+	}
+	panics, unrelated := number("A panics"), number("Two unrelated features")
+	if _, err := core.Dismiss(st, key, 3, "one change", false); err == nil {
+		t.Fatal("dismissed a finding that doesn't exist")
+	}
+	if _, err := core.Dismiss(st, key, panics, "it can't panic", false); err == nil || !strings.Contains(err.Error(), "only the user") {
+		t.Fatalf("your agent dismissed a must-fix: %v", err)
+	}
+	f, err := core.Dismiss(st, key, unrelated, "the user decided to keep them together", false)
+	if err != nil || f.Title != "Two unrelated features" {
+		t.Fatalf("dismiss: %+v, %v", f, err)
+	}
+	for _, id := range []int64{claude, codex} {
+		r, _ := st.Run(id)
+		f := r.Findings[len(r.Findings)-1]
+		if !f.Excluded || f.Dismissed != "the user decided to keep them together" {
+			t.Errorf("%s: %+v", r.Agent, f)
+		}
+	}
+	if r, _ := st.Run(claude); r.Findings[0].Excluded {
+		t.Error("dismissed the must-fix too")
+	}
+	notes, _ := st.Notes(key, "codex")
+	if !slices.ContainsFunc(notes, func(n store.Note) bool {
+		return n.Text == `your agent dismissed "Two unrelated features": the user decided to keep them together`
+	}) {
+		t.Errorf("no note: %+v", notes)
+	}
+	if n := number("A panics"); n != panics {
+		t.Errorf("dismissing finding %d renumbered finding %d to %d", unrelated, panics, n)
+	}
+	if _, err := core.Dismiss(st, key, unrelated, "again", false); err == nil {
+		t.Error("dismissed a finding twice")
+	}
+	if _, err := core.Dismiss(st, key, panics, "it can't panic", true); err != nil {
+		t.Fatalf("you dismissing a must-fix: %v", err)
+	}
+	if notes, _ := st.Notes(key, "claude"); !strings.HasPrefix(notes[len(notes)-1].Text, "you dismissed") {
+		t.Errorf("not noted as yours: %+v", notes)
+	}
+}
+
+// Including a dismissed finding again in prowl undoes the dismissal, in
+// every reviewer's copy, so the next review may raise it.
+func TestIncludeUndoesDismiss(t *testing.T) {
+	_, st := newCore(t, &ghtest.GitHub{})
+	id, _ := st.StartRun("o/api#1", "abc", "claude", "", 0)
+	_ = st.FinishRun(id, "s1", "", "", []store.Finding{{Severity: "nit", Title: "b"}})
+	if _, err := core.Dismiss(st, "o/api#1", 1, "not worth it", false); err != nil {
+		t.Fatal(err)
+	}
+	co := core.New(config.Default(), mustClient(t), st)
+	if err := co.SetExcluded(id, 0, false); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := st.Run(id); r.Findings[0].Excluded || r.Findings[0].Dismissed != "" {
+		t.Fatalf("after including it again: %+v", r.Findings[0])
+	}
+
+	codex, _ := st.StartRun("o/api#1", "abc", "codex", "", 0)
+	_ = st.FinishRun(codex, "s2", "", "", []store.Finding{{Severity: "should-fix", Title: "b"}, {Severity: "nit", Title: "c", Excluded: true, Dismissed: "not worth it"}})
+	if _, err := core.Dismiss(st, "o/api#1", 1, "kept on purpose", false); err != nil {
+		t.Fatal(err)
+	}
+	co = core.New(config.Default(), mustClient(t), st)
+	if err := co.SetExcluded(id, 0, false); err != nil {
+		t.Fatal(err)
+	}
+	r, _ := st.Run(codex)
+	if r.Findings[0].Excluded || r.Findings[0].Dismissed != "" {
+		t.Errorf("another reviewer's copy is still dismissed: %+v", r.Findings[0])
+	}
+	if !r.Findings[1].Excluded {
+		t.Errorf("included an unrelated dismissal: %+v", r.Findings[1])
+	}
+}
+
+// A finding one reviewer left out and another raised is still live: it is
+// listed, keeps its number, and has the live reviewer's severity.
+func TestCombineKeepsLiveFinding(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	key := "local:o/api@feat/x"
+	claude, _ := st.StartRun(key, "abc", "claude", "", 0)
+	_ = st.FinishRun(claude, "s1", "", "", []store.Finding{{Severity: "must-fix", Path: "a.go", Line: 10, Title: "A panics"}})
+	codex, _ := st.StartRun(key, "abc", "codex", "", 0)
+	_ = st.FinishRun(codex, "s2", "", "", []store.Finding{{Severity: "nit", Path: "a.go", Line: 11, Title: "Odd name", Excluded: true}})
+	reviews, _, _ := core.ReviewsOf(st, key)
+	all := core.Combine(core.Current(reviews), true)
+	if len(all) != 1 || all[0].Excluded || all[0].Severity != "must-fix" || all[0].Title != "A panics" {
+		t.Fatalf("combined: %+v", all)
+	}
+	if _, err := core.Dismiss(st, key, 1, "it can't panic", true); err != nil {
+		t.Fatalf("the live finding should be dismissable: %v", err)
+	}
+}
+
+// Including a dismissed finding again undoes the dismissal of what Dismiss
+// left out with it, and only that: a nearby finding dismissed on its own
+// with the same reason stays dismissed.
+func TestIncludeUndoesOnlyItsDismissal(t *testing.T) {
+	_, st := newCore(t, &ghtest.GitHub{})
+	key := "o/api#1"
+	var ids []int64
+	for _, c := range []struct {
+		agent string
+		line  int
+	}{{"claude", 13}, {"gemini", 7}, {"codex", 10}} {
+		agent := c.agent
+		id, _ := st.StartRun(key, "abc", agent, "", 0)
+		findings := []store.Finding{{Severity: "nit", Path: "a.go", Line: c.line, Title: "t"}}
+		if agent == "claude" {
+			findings = append(findings, store.Finding{Severity: "nit", Path: "a.go", Line: 30, Title: "u"}, store.Finding{Severity: "nit", Path: "a.go", Line: 32, Title: "v"})
+		}
+		_ = st.FinishRun(id, "s", "", "", findings)
+		ids = append(ids, id)
+	}
+	for _, title := range []string{"t", "u", "v"} {
+		reviews, _, _ := core.ReviewsOf(st, key)
+		n := slices.IndexFunc(core.Combine(core.Current(reviews), true), func(f core.Finding) bool { return f.Title == title && !f.Excluded }) + 1
+		if _, err := core.Dismiss(st, key, n, "intended", false); err != nil {
+			t.Fatalf("dismiss %s: %v", title, err)
+		}
+	}
+	co := core.New(config.Default(), mustClient(t), st)
+	if err := co.SetExcluded(ids[0], 0, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range ids {
+		if r, _ := st.Run(id); r.Findings[0].Excluded {
+			t.Errorf("%s's copy at line %d is still dismissed", r.Agent, r.Findings[0].Line)
+		}
+	}
+	if err := co.SetExcluded(ids[0], 1, false); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := st.Run(ids[0]); r.Findings[1].Excluded || !r.Findings[2].Excluded {
+		t.Errorf("including u should leave v, dismissed on its own, out: %+v", r.Findings)
+	}
+}
+
+// Including a copy again undoes the whole dismissal even when another
+// reviewer's nearby copy was left out by hand before, which changes how the
+// left-out copies group.
+func TestIncludeUndoesDismissalBesideOneLeftOut(t *testing.T) {
+	_, st := newCore(t, &ghtest.GitHub{})
+	key := "o/api#1"
+	ids := map[string]int64{}
+	for _, c := range []struct {
+		agent    string
+		line     int
+		excluded bool
+	}{{"claude", 15, false}, {"gemini", 13, false}, {"codex", 10, true}} {
+		id, _ := st.StartRun(key, "abc", c.agent, "", 0)
+		_ = st.FinishRun(id, "s", "", "", []store.Finding{{Severity: "nit", Path: "a.go", Line: c.line, Title: "t", Excluded: c.excluded}})
+		ids[c.agent] = id
+	}
+	if _, err := core.Dismiss(st, key, 1, "intended", false); err != nil {
+		t.Fatal(err)
+	}
+	co := core.New(config.Default(), mustClient(t), st)
+	if err := co.SetExcluded(ids["gemini"], 0, false); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := st.Run(ids["claude"]); r.Findings[0].Excluded || r.Findings[0].Dismissed != "" {
+		t.Errorf("claude's copy is still dismissed: %+v", r.Findings[0])
+	}
+	if r, _ := st.Run(ids["codex"]); !r.Findings[0].Excluded {
+		t.Errorf("included codex's copy, which you left out by hand: %+v", r.Findings[0])
+	}
+}

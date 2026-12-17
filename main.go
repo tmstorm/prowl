@@ -54,6 +54,9 @@ usage:
   prowl findings [PR] [--all] [--prompt] [--json] [--agent NAME[:PROFILE]]
                         print a PR's AI review findings, and on your own PR
                         what reviewers left on GitHub
+  prowl dismiss N --reason TEXT [PR]
+                        leave out finding N so the next review doesn't raise
+                        it again; only you can dismiss a must-fix
   prowl skill install [--agent claude|codex] [DIR] | print | refresh
                         the prowl-findings skill for your coding agent
   prowl edits [--since 30d] [--repo NAME]
@@ -169,6 +172,8 @@ func run(args []string) (err error) {
 		return nil
 	case "findings":
 		return findings(cfg, st, args[1:])
+	case "dismiss":
+		return dismiss(st, args[1:])
 	case "service":
 		return service(core.New(cfg, nil, st), args[1:])
 	case "slack":
@@ -497,27 +502,16 @@ func findings(cfg config.Config, st *store.Store, args []string) error {
 	if len(targets) > 0 {
 		target = targets[0]
 	}
-	key, head, err := resolvePR(target)
+	key, aiKey, head, err := reviewKeys(st, target)
+	if err != nil {
+		return err
+	}
 	var mine *core.AuthorReview
 	var ghErr error
-	if err == nil && !strings.HasPrefix(key, "local:") {
+	if !strings.HasPrefix(key, "local:") {
 		if mine, ghErr = githubReviews(cfg, key, *all); ghErr != nil {
 			fmt.Fprintf(os.Stderr, "couldn't read the reviews of %s on GitHub: %v\n", key, ghErr)
 		}
-	}
-	aiKey := key
-	if target == "" {
-		if local, lerr := core.LocalKey("."); lerr == nil {
-			if runs, _ := st.Runs(key); err != nil || len(runs) == 0 {
-				aiKey, head = local, ""
-				if err != nil {
-					key, err = local, nil
-				}
-			}
-		}
-	}
-	if err != nil {
-		return err
 	}
 	reviews, notes, err := core.ReviewsOf(st, aiKey)
 	if err != nil {
@@ -566,6 +560,61 @@ func findings(cfg config.Config, st *store.Store, args []string) error {
 		return nil
 	}
 	printMarkdown(md)
+	return nil
+}
+
+// reviewKeys resolves target ("" is the branch checked out here) to its PR
+// and the key its AI reviews are stored under: the branch's local review
+// while it has no PR, or its PR has no AI review yet. head is the PR's head
+// commit, "" for a local review.
+func reviewKeys(st *store.Store, target string) (key, aiKey, head string, err error) {
+	key, head, err = resolvePR(target)
+	aiKey = key
+	if target == "" {
+		if local, lerr := core.LocalKey("."); lerr == nil {
+			if runs, _ := st.Runs(key); err != nil || len(runs) == 0 {
+				aiKey, head = local, ""
+				if err != nil {
+					key, err = local, nil
+				}
+			}
+		}
+	}
+	return key, aiKey, head, err
+}
+
+// dismiss leaves out one finding of the current reviews, with a reason, so
+// the next review doesn't raise it again. Only you can dismiss a must-fix:
+// prowl takes a terminal on stdin to mean you, since a coding agent's shell
+// has none.
+func dismiss(st *store.Store, args []string) error {
+	fs := flagSet("dismiss")
+	reason := fs.String("reason", "", "")
+	rest, err := parseFlags(fs, args)
+	if err != nil {
+		return err
+	}
+	const usage = "usage: prowl dismiss N --reason TEXT [PR]"
+	if len(rest) == 0 || len(rest) > 2 || strings.TrimSpace(*reason) == "" {
+		return errors.New(usage)
+	}
+	n, err := strconv.Atoi(rest[0])
+	if err != nil {
+		return fmt.Errorf("%s: N is the finding's number in prowl findings", usage)
+	}
+	target := ""
+	if len(rest) == 2 {
+		target = rest[1]
+	}
+	_, aiKey, _, err := reviewKeys(st, target)
+	if err != nil {
+		return err
+	}
+	f, err := core.Dismiss(st, aiKey, n, strings.TrimSpace(*reason), term.IsTerminal(int(os.Stdin.Fd())))
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(os.Stderr, "dismissed %d. %s: %s\n", n, f.Severity, f.Title)
 	return nil
 }
 
@@ -874,6 +923,9 @@ func review(ctx context.Context, cfg config.Config, c *gh.Client, st *store.Stor
 		noun = "finding"
 	}
 	fmt.Fprintf(os.Stderr, "done in %s · %d %s, %d must-fix\n", time.Since(start).Round(time.Second), total, noun, mustFix)
+	if d := dismissed(st, reviewed); len(d) > 0 {
+		fmt.Fprintf(os.Stderr, "dismissed before, so the review was told not to raise again: %s\n", strings.Join(d, "; "))
+	}
 	if tip := perfTip(cfg, co, key); tip != "" {
 		fmt.Fprintln(os.Stderr, tip)
 	}
@@ -912,6 +964,28 @@ func reviewAll(ctx context.Context, co *core.Core, dir string, reviewers []strin
 		}
 	}
 	return keys[0], errs[0]
+}
+
+// dismissed lists the findings of key's reviews dismissed with prowl
+// dismiss, each with why. Runs are newest first, and the newest run that has
+// a finding decides, so one you included again isn't listed.
+func dismissed(st *store.Store, key string) []string {
+	runs, _ := st.Runs(key)
+	var out []string
+	seen := map[string]bool{}
+	for _, r := range runs {
+		for _, f := range r.Findings {
+			k := f.Path + "|" + f.Title
+			if seen[k] {
+				continue
+			}
+			seen[k] = true
+			if f.Excluded && f.Dismissed != "" {
+				out = append(out, fmt.Sprintf("%q (%s)", f.Title, f.Dismissed))
+			}
+		}
+	}
+	return out
 }
 
 // perfTip tells you once per repo, after a review of it, that prowl can

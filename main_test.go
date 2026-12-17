@@ -356,3 +356,36 @@ func branchChanging(t *testing.T, file string) string {
 	_ = os.WriteFile(filepath.Join(dir, file), []byte("package x\n"), 0o644)
 	return dir
 }
+
+// prowl dismiss needs a reason, and from a shell without a terminal, as a
+// coding agent's is, it dismisses a should-fix but refuses a must-fix.
+func TestDismissCommand(t *testing.T) {
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	key := "local:o/api@feat/x"
+	id, _ := st.StartRun(key, "abc", "claude", "", 0)
+	_ = st.FinishRun(id, "s1", "", "", []store.Finding{{Severity: "must-fix", Path: "a.go", Line: 3, Title: "A panics"}, {Severity: "should-fix", Title: "Two unrelated features"}})
+	if err := dismiss(st, []string{"2", key}); err == nil || !strings.Contains(err.Error(), "--reason") {
+		t.Errorf("without a reason: %v", err)
+	}
+	if err := dismiss(st, []string{"1", "--reason", "it can't panic", key}); err == nil || !strings.Contains(err.Error(), "must-fix") {
+		t.Errorf("an agent dismissed a must-fix: %v", err)
+	}
+	if err := dismiss(st, []string{"2", "--reason", "kept together on purpose", key}); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := st.Run(id); r.Findings[0].Excluded || r.Findings[1].Dismissed != "kept together on purpose" {
+		t.Errorf("findings: %+v", r.Findings)
+	}
+	if d := dismissed(st, key); len(d) != 1 || d[0] != `"Two unrelated features" (kept together on purpose)` {
+		t.Errorf("prowl review would list: %q", d)
+	}
+	newer, _ := st.StartRun(key, "def", "claude", "", 0)
+	_ = st.FinishRun(newer, "s2", "", "", []store.Finding{{Severity: "should-fix", Title: "Two unrelated features"}})
+	if d := dismissed(st, key); len(d) != 0 {
+		t.Errorf("listed a dismissal the newest review undid: %q", d)
+	}
+}

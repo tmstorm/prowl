@@ -74,6 +74,16 @@ On your own PR it then prints what was raised on it on GitHub, read the same way
 
 A review still running is left out, with a note on stderr. With no finished review, and nothing on GitHub for your own PR, it says how to start one and exits 1. See [Fixing findings with your own coding agent](ai-reviews.md#fixing-findings-with-your-own-coding-agent).
 
+## prowl dismiss
+
+```sh
+prowl dismiss N --reason TEXT [PR]
+```
+
+Leaves out finding N of the current AI reviews, numbered as `prowl findings` without `--agent` numbers them, and the same finding from any other reviewer. PR is as for `prowl findings`; without one, it's the current branch's review. The reason is required. It goes in each reviewer's notes, it shows next to the finding in prowl, and `prowl review` lists it at the end of every later run. The next review is told the finding was dismissed and why, so it doesn't raise it again unless the code changes in a way that makes it matter. Including the finding again in prowl undoes it.
+
+Your coding agent can dismiss a should-fix or a nit, which is how it tells prowl about a finding it checked and disagrees with. Only you can dismiss a must-fix: prowl refuses unless stdin is a terminal. Claude Code runs commands without one, so run it in your own terminal, or leave the finding out in prowl. That keeps an agent from dismissing a must-fix to get past a hook waiting on [`prowl review`](#prowl-review). It is a guard against mistakes, not a lock: an agent whose commands run in a terminal, or that sets out to fake one, gets past it, and the dismissal then shows as yours.
+
 ## prowl skill
 
 ```sh

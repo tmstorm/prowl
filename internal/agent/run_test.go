@@ -735,6 +735,56 @@ func TestLocalReviewRaisesGaps(t *testing.T) {
 	}
 }
 
+// A finding dismissed with prowl dismiss reaches the next review with why,
+// so it isn't raised again.
+func TestDismissedReasonInPrompt(t *testing.T) {
+	st, roots, bin, head := setupRun(t)
+	prev, _ := st.StartRun("o/api#7", head, "claude", "", 0)
+	_ = st.FinishRun(prev, "s1", "", "", []store.Finding{{Severity: "should-fix", Title: "Two unrelated features", Body: "Split it.", Excluded: true, Dismissed: "the author keeps them together"}})
+	cfg := config.Default()
+	cfg.RepoRoots = []string{roots}
+	if err := agent.Run(t.Context(), cfg, st, nil, agent.Job{Repo: "o/api", Number: 7, Base: "main", Head: head, Author: "alice", Viewer: "me", Agent: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	if p := read(filepath.Join(bin, "prompts")); !strings.Contains(p, "- Two unrelated features (the PR): Split it.\n  Dismissed because: the author keeps them together") {
+		t.Errorf("the prompt should carry the dismissal and its reason:\n%s", p)
+	}
+}
+
+// A finding you included again after dismissing it isn't passed on as
+// dismissed, even when an older review still holds the dismissal.
+func TestIncludedAgainNotDismissed(t *testing.T) {
+	st, roots, bin, head := setupRun(t)
+	older, _ := st.StartRun("o/api#7", head, "claude", "", 0)
+	_ = st.FinishRun(older, "s1", "", "", []store.Finding{{Severity: "should-fix", Title: "Two unrelated features", Excluded: true, Dismissed: "kept together"}})
+	newer, _ := st.StartRun("o/api#7", head, "claude", "", 0)
+	_ = st.FinishRun(newer, "s2", "", "", []store.Finding{{Severity: "should-fix", Title: "Two unrelated features"}})
+	cfg := config.Default()
+	cfg.RepoRoots = []string{roots}
+	if err := agent.Run(t.Context(), cfg, st, nil, agent.Job{Repo: "o/api", Number: 7, Base: "main", Head: head, Author: "alice", Viewer: "me", Agent: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	if p := read(filepath.Join(bin, "prompts")); strings.Contains(p, "kept together") {
+		t.Errorf("the prompt passed on a dismissal you undid:\n%s", p)
+	}
+}
+
+// A revise keeps a finding you dismissed left out, with its reason.
+func TestReviseKeepsDismissal(t *testing.T) {
+	st, roots, _, head := setupRun(t)
+	id, _ := st.StartRun("o/api#7", head, "claude", "", 0)
+	_ = st.FinishRun(id, "s1", "", "", []store.Finding{{Severity: "nit", Path: "a.go", Line: 3, Title: "t", Excluded: true, Dismissed: "not worth it"}})
+	_ = st.RestartRun(id, 0)
+	cfg := config.Default()
+	cfg.RepoRoots = []string{roots}
+	if err := agent.Run(t.Context(), cfg, st, nil, agent.Job{Repo: "o/api", Number: 7, Base: "main", Head: head, Agent: "claude", Refine: "tighten it", RunID: id}); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := st.Run(id); len(r.Findings) != 1 || !r.Findings[0].Excluded || r.Findings[0].Dismissed != "not worth it" {
+		t.Fatalf("after the revise: %+v", r.Findings)
+	}
+}
+
 // A review GitHub dismissed after a push still counts as the reader's last
 // review: the re-review starts from what they approved, not from an older
 // request for changes.
