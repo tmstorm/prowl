@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.13.0](https://github.com/tmstorm/prowl/compare/v0.12.0...v0.13.0) (2026-12-17)
+
+
+### Features
+
+* **agent:** check nullable fields and background races in reviews ([#125](https://github.com/tmstorm/prowl/issues/125)) ([1363339](https://github.com/tmstorm/prowl/commit/13633398de7c7c1901a8ee6adc9925ea06ad5f2b))
+* **agent:** stop AI reviews near the Claude plan's usage limits ([#122](https://github.com/tmstorm/prowl/issues/122)) ([0e083d5](https://github.com/tmstorm/prowl/commit/0e083d5261cc95631a0b05722a58429b3a60c4b0))
+* **cli:** add prowl dismiss for findings a coding agent declines ([#126](https://github.com/tmstorm/prowl/issues/126)) ([8745a74](https://github.com/tmstorm/prowl/commit/8745a7468575431443cdfc1e551ccdc2d36887df))
+* **review:** add the adversarial review on sensitive changes ([#124](https://github.com/tmstorm/prowl/issues/124)) ([beef833](https://github.com/tmstorm/prowl/commit/beef8332748623465afa2275eb689ad8924bb0a3))
+
+
+### Bug Fixes
+
+* **agent:** raise every problem as a finding in reviews before a PR ([#123](https://github.com/tmstorm/prowl/issues/123)) ([d4b3c4d](https://github.com/tmstorm/prowl/commit/d4b3c4dc87f929489560f7fb28d3194502b07e74))
+* **docs:** let man page tables break across pages ([#128](https://github.com/tmstorm/prowl/issues/128)) ([9b34a62](https://github.com/tmstorm/prowl/commit/9b34a62735a3bc20c8d7dac3abfaa361cb1e544e))
+
 ## [0.12.0](https://github.com/tmstorm/prowl/compare/v0.11.0...v0.12.0) (2026-12-15)
 
 
