@@ -105,10 +105,12 @@ func block(b *strings.Builder, n ast.Node, src []byte) {
 }
 
 // table renders a table with tbl: the first column, the key or setting, is
-// as wide as its widest cell, and the others share the rest and wrap.
+// as wide as its widest cell, and the others share the rest and wrap. A rule
+// under the header and between rows stands in for a box, since a boxed
+// table can't break across pages and the settings tables outgrow one.
 func table(b *strings.Builder, t *east.Table, src []byte) {
 	cols := len(t.Alignments)
-	b.WriteString(".PP\n.TS\nallbox tab(\t);\n")
+	b.WriteString(".PP\n.TS\ntab(\t);\n")
 	b.WriteString(strings.TrimSpace(strings.Repeat("lb ", cols)) + "\n")
 	b.WriteString("l" + strings.Repeat(" lx", cols-1) + ".\n")
 	for row := t.FirstChild(); row != nil; row = row.NextSibling() {
@@ -121,6 +123,9 @@ func table(b *strings.Builder, t *east.Table, src []byte) {
 			cells = append(cells, "T{\n.na\n"+inline(c, src)+"\nT}")
 		}
 		b.WriteString(strings.Join(cells, "\t") + "\n")
+		if row.NextSibling() != nil {
+			b.WriteString("_\n")
+		}
 	}
 	b.WriteString(".TE\n")
 }

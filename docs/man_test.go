@@ -1,6 +1,7 @@
 package docs_test
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -62,5 +63,25 @@ func TestWriteMan(t *testing.T) {
 		if len(out) > 0 {
 			t.Errorf("groff warns about %s:\n%s", path, out)
 		}
+	}
+}
+
+// A settings table taller than a page still renders: groff can't break a
+// boxed table across pages, and the config page's tables outgrow one.
+func TestManLongTable(t *testing.T) {
+	if _, err := exec.LookPath("groff"); err != nil {
+		t.Skip("no groff")
+	}
+	var md strings.Builder
+	md.WriteString("| Setting | Default | What it does |\n| --- | --- | --- |\n")
+	for i := range 80 {
+		fmt.Fprintf(&md, "| `setting_%d` | `0` | a description long enough to wrap over several lines of the narrow last column |\n", i)
+	}
+	page := filepath.Join(t.TempDir(), "long.5")
+	if err := os.WriteFile(page, []byte(".TH LONG 5\n.SH SETTINGS\n"+docs.Roff(md.String())), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := exec.Command("groff", "-t", "-man", "-ww", "-z", page).CombinedOutput(); len(out) > 0 {
+		t.Errorf("groff warns about a long table:\n%s", out)
 	}
 }
