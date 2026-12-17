@@ -3,8 +3,11 @@ package agent
 import (
 	"cmp"
 	"fmt"
+	"path"
+	"slices"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/tmstorm/prowl/internal/gh"
 	"github.com/tmstorm/prowl/internal/store"
@@ -80,4 +83,74 @@ The checkout is the current directory, and some of the work may not be committed
 		b.WriteString("\n\n")
 	}
 	return b.String()
+}
+
+// sensitiveWords are path words that mark a change to auth, permissions,
+// secrets, CI, releases or a published API description: where a review
+// should also be adversarial.
+var sensitiveWords = []string{
+	"auth", "authn", "authz", "authenticate", "authenticator", "authentication", "authorize", "authorizer", "authorization", "oauth", "oidc", "saml", "sso",
+	"login", "logout", "signin", "signup", "session", "sessions", "password", "passwords",
+	"credential", "credentials", "token", "tokens", "jwt", "secret", "secrets", "crypto",
+	"permission", "permissions", "rbac", "acl", "acls", "policy", "policies", "iam", "security",
+	"openapi", "swagger", "release", "releases", "goreleaser",
+}
+
+// Sensitive is the first of files that touches auth, permissions, secrets,
+// CI, releases or a published API description, judged by its path, or "".
+func Sensitive(files []string) string {
+	for _, f := range files {
+		lower := strings.ToLower(f)
+		if strings.HasPrefix(lower, ".github/workflows/") || path.Ext(lower) == ".proto" {
+			return f
+		}
+		if sensitivePath(pathWords(f)) {
+			return f
+		}
+	}
+	return ""
+}
+
+// sensitivePath reports whether a path's words, alone or two run together,
+// name something sensitive, so SignIn and sign_in count as signin.
+func sensitivePath(words []string) bool {
+	for i, w := range words {
+		if slices.Contains(sensitiveWords, w) || i > 0 && slices.Contains(sensitiveWords, words[i-1]+w) {
+			return true
+		}
+	}
+	return false
+}
+
+// pathWords splits a path into lowercase words at anything but a letter or
+// digit, where letters meet digits, and where camelCase changes case, so
+// useAuth.ts is use, auth and ts, JWTAuth is jwt and auth, and oauth2 is
+// oauth and 2.
+func pathWords(p string) []string {
+	var words []string
+	var w []rune
+	rs := []rune(p)
+	for i, r := range rs {
+		sep := !unicode.IsLetter(r) && !unicode.IsDigit(r)
+		split := sep
+		if i > 0 && !sep {
+			prev, next := rs[i-1], rune(0)
+			if i+1 < len(rs) {
+				next = rs[i+1]
+			}
+			split = unicode.IsUpper(r) && (unicode.IsLower(prev) || unicode.IsUpper(prev) && unicode.IsLower(next)) ||
+				unicode.IsDigit(r) != unicode.IsDigit(prev)
+		}
+		if split && len(w) > 0 {
+			words = append(words, strings.ToLower(string(w)))
+			w = w[:0]
+		}
+		if !sep {
+			w = append(w, r)
+		}
+	}
+	if len(w) > 0 {
+		words = append(words, strings.ToLower(string(w)))
+	}
+	return words
 }

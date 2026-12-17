@@ -245,3 +245,32 @@ func TestUsageTimeout(t *testing.T) {
 		t.Fatalf("usage %+v after %s", u, time.Since(start))
 	}
 }
+
+// A change counts as sensitive by its path: auth, permissions, secrets, CI,
+// releases or an API description. Words inside other words don't count.
+func TestSensitive(t *testing.T) {
+	for files, want := range map[string]string{
+		"internal/domain/auth/handler.go":        "internal/domain/auth/handler.go",
+		"web/src/Login.tsx":                      "web/src/Login.tsx",
+		"internal/platform/permissions/check.go": "internal/platform/permissions/check.go",
+		".github/workflows/ci.yml":               ".github/workflows/ci.yml",
+		"api/openapi.yaml":                       "api/openapi.yaml",
+		"proto/user.proto":                       "proto/user.proto",
+		"docs/README.md internal/cart/total.go":  "",
+		"internal/author/name.go":                "",
+		"web/src/useAuth.ts":                     "web/src/useAuth.ts",
+		"web/src/LoginForm.tsx":                  "web/src/LoginForm.tsx",
+		"internal/AuthorList.go":                 "",
+		"pkg/JWTAuth.go":                         "pkg/JWTAuth.go",
+		"internal/oauth2/client.go":              "internal/oauth2/client.go",
+		"middleware/authenticate.go":             "middleware/authenticate.go",
+		"api/authorizer.go":                      "api/authorizer.go",
+		"web/SignIn.tsx":                         "web/SignIn.tsx",
+		"handlers/sign_up.go":                    "handlers/sign_up.go",
+		"design/SignPost.tsx":                    "",
+	} {
+		if got := agent.Sensitive(strings.Fields(files)); got != want {
+			t.Errorf("Sensitive(%s) = %q, want %q", files, got, want)
+		}
+	}
+}
