@@ -203,6 +203,8 @@ var builtinProfiles = []Profile{{
 	Name: "adversarial",
 	Prompt: "Review this change as an adversary trying to break it. Look for inputs, states and timings the author didn't plan for: " +
 		"empty and huge values, concurrent calls, partial failures, retries, malicious input, and what happens when a dependency is down. " +
+		"Check how the change races with work already running in the background, such as workers, sweepers, scheduled jobs and scans: " +
+		"what happens when one of them acts on the same rows or objects before, during or after this change does. " +
 		"Every finding needs a concrete way to trigger it.",
 }}
 
@@ -363,8 +365,11 @@ func Default() Config {
 const DefaultReviewInstructions = `Review it like a senior engineer. Read surrounding code where needed to judge
 correctness. Focus on: bugs, data races, security, error handling, migrations
 and backwards compatibility, API contract changes, missing tests for new
-behavior, and the repo guidelines. Check that the PR description matches what
-the code does; if it doesn't, say so in the summary.
+behavior, and the repo guidelines. For each request or response the change
+touches, check every field the code can leave null, empty or missing against
+the API description: nullable, required, defaults and enum values. Check that
+the PR description matches what the code does; if it doesn't, say so in the
+summary.
 
 Be concise. Plain words, no filler, no hedging. The summary is two to four
 sentences and leads with the verdict's reason. Each finding body is at most

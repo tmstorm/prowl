@@ -65,6 +65,7 @@ func TestRunReview(t *testing.T) {
 		t.Fatalf("want a review and a verification turn, got %d", len(turns)-1)
 	}
 	for _, want := range []string{"AGENTS.md", "Review focus: adversarial", "write-prose",
+		"the API description: nullable, required, defaults and enum values", "races with work already running in the background",
 		"old dropped finding", "Anything for the reader alone goes in `note`", "This might possibly be a problem.", "This breaks on nil input."} {
 		if !strings.Contains(turns[1], want) {
 			t.Errorf("the review prompt is missing %q", want)
