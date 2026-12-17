@@ -216,6 +216,7 @@ var options = []option{
 			c.Agent.Profiles = in.Profiles
 			return nil
 		}},
+	boolOpt("Review agent", "Adversarial review on sensitive changes", "auto_adversarial", "prowl review also runs the adversarial profile, at the same time, when the branch changes a file about auth, permissions, secrets, CI, releases or an API description. It about doubles those reviews' usage.", func(c *config.Config) *bool { return &c.Agent.AutoAdversarial }),
 	boolOpt("Review agent", "AI summary for new PRs", "auto_summary", "Write an AI summary of each PR as it first needs you. <leader>ca writes one on demand either way.", func(c *config.Config) *bool { return &c.Agent.AutoSummary }),
 	{section: "Review agent", title: "Learn from my edits", key: "edit_examples", help: "How many of your recent rewrites of agent drafts go into review prompts as examples (prowl edits shows them). 0 is off.", kind: optChoice, choices: []string{"0", "1", "2", "3", "5"},
 		get: func(c *config.Config) string { return fmt.Sprint(c.Agent.EditExamples) },

@@ -75,6 +75,7 @@ type Agent struct {
 	Nits               bool              `toml:"nits"`
 	ReviewInstructions string            `toml:"review_instructions"`
 	AutoSummary        bool              `toml:"auto_summary"`
+	AutoAdversarial    bool              `toml:"auto_adversarial"`
 	EditExamples       int               `toml:"edit_examples"`
 	MaxSessionUsage    int               `toml:"max_session_usage"`
 	MaxWeekUsage       int               `toml:"max_week_usage"`
@@ -234,6 +235,20 @@ func (a Agent) Profile(name string) (Profile, bool) {
 		}
 	}
 	return Profile{}, false
+}
+
+// ProfileReviewers are the reviewers (agent:profile) that run profile p: its
+// own reviewers, or the main agent when it lists none.
+func (a Agent) ProfileReviewers(p Profile) []string {
+	agents := p.Reviewers
+	if len(agents) == 0 {
+		agents = []string{a.Main()}
+	}
+	out := make([]string, 0, len(agents))
+	for _, name := range agents {
+		out = append(out, name+":"+p.Name)
+	}
+	return out
 }
 
 // Main is the main review agent: the first reviewer.
@@ -641,6 +656,7 @@ func (c Config) Save() error {
 		w("review_instructions = '''\n%s\n'''\n\n", instr)
 	}
 	boolean("# Write an AI summary of each PR as it first needs you (<leader>ca writes one\n# on demand either way).\n", "auto_summary", c.Agent.AutoSummary, d.Agent.AutoSummary)
+	boolean("# prowl review also runs the adversarial profile, at the same time, when the\n# branch changes a file about auth, permissions, secrets, CI, releases or an\n# API description. It about doubles those reviews' usage.\n", "auto_adversarial", c.Agent.AutoAdversarial, d.Agent.AutoAdversarial)
 	set("# How many of your recent edits to agent drafts go into the review prompt\n# as examples of how you write (`prowl edits` shows them). 0 is off.\n", "edit_examples", fmt.Sprint(c.Agent.EditExamples), fmt.Sprint(d.Agent.EditExamples))
 	set("# Stop AI reviews once your Claude plan's 5-hour limit is this many percent\n# used: none starts, and a running one stops. 0 is off.\n", "max_session_usage", fmt.Sprint(c.Agent.MaxSessionUsage), fmt.Sprint(d.Agent.MaxSessionUsage))
 	set("# The same for the plan's weekly limit.\n", "max_week_usage", fmt.Sprint(c.Agent.MaxWeekUsage), fmt.Sprint(d.Agent.MaxWeekUsage))

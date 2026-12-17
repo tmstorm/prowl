@@ -2130,15 +2130,7 @@ func (m *Model) startReview(it core.PR, refine string, sync bool, reviewer strin
 // startProfile runs a review profile with its reviewers (the main agent when
 // it names none).
 func (m *Model) startProfile(it core.PR, p config.Profile) tea.Cmd {
-	agents := p.Reviewers
-	if len(agents) == 0 {
-		agents = []string{m.cfg.Agent.Main()}
-	}
-	var reviewers []string
-	for _, name := range agents {
-		reviewers = append(reviewers, name+":"+p.Name)
-	}
-	return m.startReviews(it, reviewers)
+	return m.startReviews(it, m.cfg.Agent.ProfileReviewers(p))
 }
 
 // launchReview starts one reviewer (agent or agent:profile; "" is the main

@@ -53,6 +53,8 @@ Reviews the branch checked out in the current directory before it has a pull req
 - `--detach` starts the review in the background and returns at once. The review shows under Mine in the TUI, and `prowl findings` prints it when it's done.
 - `--agent NAME` reviews with another agent than the main one, e.g. `--agent codex`, and `--agent NAME:PROFILE` runs a [review profile](ai-reviews.md#review-profiles), e.g. `--agent claude:adversarial`.
 
+With `auto_adversarial` on and no `--agent`, a branch that changes a file about auth, permissions, secrets, CI, releases or an API description also gets the adversarial profile, at the same time, and `prowl review` says which file. prowl judges by the path: a directory or file named like `auth`, `login`, `session`, `token`, `secret`, `permissions`, `policy`, `openapi` or `release`, a `.proto` file, or anything under `.github/workflows`.
+
 Exits 2 when a finding is must-fix, so a hook can keep a coding agent working until its review is clean. A branch with nothing to review says so and exits 0 without starting the agent.
 
 ## prowl findings

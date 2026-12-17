@@ -59,6 +59,7 @@ These go under `[agent]`. See [AI reviews](ai-reviews.md).
 | `should_fix`, `nits` | `true` | report should-fix findings and nits |
 | `review_instructions` | built in | what to look for and how to write it |
 | `auto_summary` | `false` | write an AI summary of each PR as it first needs you |
+| `auto_adversarial` | `false` | add the adversarial review on sensitive changes; see [prowl review](cli.md#prowl-review) |
 | `edit_examples` | `0` | your recent rewrites of drafts fed into reviews as examples |
 | `max_session_usage`, `max_week_usage` | `90` | stop AI reviews once your Claude plan's 5-hour or weekly limit is this many percent used; `0` is off. See [Usage limits](ai-reviews.md#usage-limits) |
 | `[agent.models]`, `[agent.summary_models]` | each agent's default | model per agent, for reviews and for summaries |

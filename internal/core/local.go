@@ -227,6 +227,19 @@ func localBody(l store.Local) string {
 	return b.String()
 }
 
+// SensitiveChange is a file the branch checked out in dir changes, committed
+// or not, that touches auth, permissions, secrets, CI, releases or a
+// published API description, or "" when none does.
+func SensitiveChange(dir string) (string, error) {
+	l, err := checkout(dir)
+	if err != nil {
+		return "", err
+	}
+	base := agent.MergeBase(l.Dir, l.Base)
+	files := append(lines(git(l.Dir, "diff", "--name-only", "--no-renames", base)), lines(git(l.Dir, "ls-files", "--others", "--exclude-standard"))...)
+	return agent.Sensitive(files), nil
+}
+
 // localDiff is a local review's diff: everything since the branch left the
 // default branch, committed or not, with untracked files as new files.
 func localDiff(l store.Local) string {

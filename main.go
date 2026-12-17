@@ -18,6 +18,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode/utf8"
@@ -808,16 +809,34 @@ func review(ctx context.Context, cfg config.Config, c *gh.Client, st *store.Stor
 		return err
 	}
 	co := core.New(cfg, c, st)
+	reviewers := []string{*reviewer}
+	if *reviewer == "" && cfg.Agent.AutoAdversarial {
+		sensitive, err := core.SensitiveChange(dir)
+		if err != nil {
+			return err
+		}
+		if sensitive != "" {
+			adversarial, _ := cfg.Agent.Profile("adversarial")
+			reviewers = append(reviewers, cfg.Agent.ProfileReviewers(adversarial)...)
+			fmt.Fprintf(os.Stderr, "%s touches auth, permissions, secrets, CI, releases or an API description, so the adversarial profile reviews too\n", sensitive)
+		}
+	}
 	if *detach {
-		key, err := co.ReviewLocal(ctx, dir, *reviewer, false)
+		key, err := co.ReviewLocal(ctx, dir, reviewers[0], false)
 		if errors.Is(err, core.ErrNothingToReview) {
 			fmt.Fprintln(os.Stderr, err)
 			return nil
 		}
-		if err == nil {
-			fmt.Fprintf(os.Stderr, "reviewing %s in the background; it shows under Mine in prowl\n", strings.TrimPrefix(key, "local:"))
+		if err != nil {
+			return err
 		}
-		return err
+		for _, r := range reviewers[1:] {
+			if _, err := co.ReviewLocal(ctx, dir, r, false); err != nil {
+				fmt.Fprintf(os.Stderr, "the %s review didn't start: %v\n", core.ReviewerTitle(r), err)
+			}
+		}
+		fmt.Fprintf(os.Stderr, "reviewing %s in the background; it shows under Mine in prowl\n", strings.TrimPrefix(key, "local:"))
+		return nil
 	}
 	key, err := core.LocalKey(dir)
 	if err != nil {
@@ -833,7 +852,7 @@ func review(ctx context.Context, cfg config.Config, c *gh.Client, st *store.Stor
 		}
 		return ""
 	})
-	reviewed, err := co.ReviewLocal(ctx, dir, *reviewer, true)
+	reviewed, err := reviewAll(ctx, co, dir, reviewers)
 	stop()
 	if errors.Is(err, core.ErrNothingToReview) {
 		fmt.Fprintln(os.Stderr, err)
@@ -862,6 +881,37 @@ func review(ctx context.Context, cfg config.Config, c *gh.Client, st *store.Stor
 		return exitCode(2)
 	}
 	return nil
+}
+
+// reviewAll reviews the branch checked out in dir with each reviewer at
+// once and waits for them all. It returns the review's key and why the first
+// reviewer failed, which cancels the others: their findings would never be
+// printed. Another reviewer failing is only a warning, so the first one's
+// findings and exit status still stand.
+func reviewAll(ctx context.Context, co *core.Core, dir string, reviewers []string) (string, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	keys := make([]string, len(reviewers))
+	errs := make([]error, len(reviewers))
+	var wg sync.WaitGroup
+	for i, r := range reviewers {
+		wg.Go(func() {
+			keys[i], errs[i] = co.ReviewLocal(ctx, dir, r, true)
+			if i == 0 && errs[i] != nil {
+				cancel()
+			}
+		})
+	}
+	wg.Wait()
+	if errs[0] != nil {
+		return keys[0], errs[0]
+	}
+	for i, err := range errs[1:] {
+		if err != nil && !errors.Is(err, core.ErrNothingToReview) {
+			fmt.Fprintf(os.Stderr, "the %s review failed: %v\n", core.ReviewerTitle(reviewers[i+1]), err)
+		}
+	}
+	return keys[0], errs[0]
 }
 
 // perfTip tells you once per repo, after a review of it, that prowl can

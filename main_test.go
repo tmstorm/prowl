@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -240,4 +242,117 @@ func TestPerfTip(t *testing.T) {
 	if tip := perfTip(cfg, co, "local:acme/fast@main"); tip != "" {
 		t.Fatalf("the tip showed where perf runs: %q", tip)
 	}
+}
+
+// With auto_adversarial on, prowl review on a branch that touches auth runs
+// the adversarial profile next to the plain review, at once, and says why. A
+// branch that touches nothing sensitive gets the plain review only, and so
+// does every branch with the setting off.
+func TestReviewAddsAdversarial(t *testing.T) {
+	bin := fakeReviewer(t, "")
+
+	for _, c := range []struct {
+		on            bool
+		file          string
+		want          []string
+		adversarialed bool
+	}{
+		{true, "internal/auth/login.go", []string{"claude", "claude:adversarial"}, true},
+		{true, "internal/cart/total.go", []string{"claude"}, false},
+		{false, "internal/auth/login.go", []string{"claude"}, false},
+	} {
+		_ = os.Remove(filepath.Join(bin, "prompts"))
+		t.Chdir(branchChanging(t, c.file))
+		st, err := store.Open(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg := config.Default()
+		cfg.Agent.AutoAdversarial = c.on
+		if err := review(context.Background(), cfg, nil, st, nil); err != nil {
+			t.Fatal(err)
+		}
+		runs, _ := st.Runs("local:o/api@feat/x")
+		var got []string
+		for _, r := range runs {
+			got = append(got, r.Reviewer())
+		}
+		slices.Sort(got)
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: reviewers %v, want %v", c.file, got, c.want)
+		}
+		if b, _ := os.ReadFile(filepath.Join(bin, "prompts")); strings.Contains(string(b), "Review focus: adversarial") != c.adversarialed {
+			t.Errorf("%s: adversarial focus in the prompts is %v", c.file, !c.adversarialed)
+		}
+		st.Close()
+	}
+}
+
+// When the plain review can't run, prowl review cancels the adversarial one
+// instead of waiting minutes for findings it would never print, and with
+// --detach doesn't start it.
+func TestReviewCancelsAdversarialWhenPlainFails(t *testing.T) {
+	fakeReviewer(t, "sleep 60")
+	t.Chdir(branchChanging(t, "internal/auth/login.go"))
+	st, err := store.Open(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if _, err := st.StartRun("local:o/api@feat/x", "abc", "claude", "", os.Getpid()); err != nil {
+		t.Fatal(err)
+	}
+	cfg := config.Default()
+	cfg.Agent.AutoAdversarial = true
+	start := time.Now()
+	if err := review(context.Background(), cfg, nil, st, nil); err == nil || !strings.Contains(err.Error(), "already reviewing") {
+		t.Fatalf("review ended with %v", err)
+	}
+	if took := time.Since(start); took > 30*time.Second {
+		t.Fatalf("waited %s for the adversarial review", took)
+	}
+	before, _ := st.Runs("local:o/api@feat/x")
+	if err := review(context.Background(), cfg, nil, st, []string{"--detach"}); err == nil || !strings.Contains(err.Error(), "already reviewing") {
+		t.Fatalf("detached review ended with %v", err)
+	}
+	if after, _ := st.Runs("local:o/api@feat/x"); len(after) != len(before) {
+		t.Errorf("a detached review started %d more after the plain one failed", len(after)-len(before))
+	}
+}
+
+// fakeReviewer puts a claude on PATH that answers a review with no findings,
+// after running wait (e.g. "sleep 60"), and records each prompt in the
+// returned directory's prompts file.
+func fakeReviewer(t *testing.T, wait string) string {
+	t.Helper()
+	for _, v := range []string{"XDG_CONFIG_HOME", "XDG_DATA_HOME", "CLAUDE_CONFIG_DIR"} {
+		t.Setenv(v, t.TempDir())
+	}
+	t.Setenv("GIT_CONFIG_GLOBAL", os.DevNull)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+	bin := t.TempDir()
+	_ = os.WriteFile(filepath.Join(bin, "claude"), []byte(`#!/bin/sh
+case "$1" in auth) echo '{"loggedIn":true}'; exit;; esac
+cat >> "$(dirname "$0")/prompts"
+`+wait+`
+echo '{"type":"result","session_id":"s1","structured_output":{"summary":"Fine.","verdict":"comment","findings":[],"note":"","guidelines_read":[],"skills_used":[]}}'
+`), 0o755)
+	_ = os.WriteFile(filepath.Join(bin, "notify-send"), []byte("#!/bin/sh\n"), 0o755)
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	return bin
+}
+
+// branchChanging is a checkout of o/api on branch feat/x that adds file.
+func branchChanging(t *testing.T, file string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "api")
+	_ = os.MkdirAll(filepath.Dir(filepath.Join(dir, file)), 0o755)
+	for _, args := range [][]string{{"init", "--quiet", "--initial-branch=main"}, {"remote", "add", "origin", "git@github.com:o/api.git"}, {"commit", "--quiet", "--allow-empty", "-m", "init"}, {"checkout", "--quiet", "-b", "feat/x"}} {
+		cmd := exec.Command("git", append([]string{"-C", dir, "-c", "user.name=t", "-c", "user.email=t@t"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	_ = os.WriteFile(filepath.Join(dir, file), []byte("package x\n"), 0o644)
+	return dir
 }
