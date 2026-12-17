@@ -523,6 +523,24 @@ sleep 60
 	}
 }
 
+func TestCodexIsolationFailureOnVerification(t *testing.T) {
+	st, roots, _, _ := setupRun(t)
+	fakeBin(t, "codex", `
+if [ "$1" = features ] && [ -f "$(dirname "$0")/draft" ]; then
+  exit 1
+fi
+`+codexFeatures+`
+touch "$(dirname "$0")/draft"
+echo '{"type":"thread.started","thread_id":"th-1"}'
+echo '{"type":"item.completed","item":{"type":"agent_message","text":"`+strings.ReplaceAll(review, `"`, `\"`)+`"}}'
+`)
+	job := agent.Job{Repo: "o/api", Dir: filepath.Join(roots, "api"), Branch: "main", Base: "main", Agent: "codex"}
+	err := agent.Run(t.Context(), config.Default(), st, nil, job)
+	if err == nil || !strings.Contains(err.Error(), "codex features list") {
+		t.Fatalf("want verification to fail the review, got %v", err)
+	}
+}
+
 // Stopping prowl review during the verify turn cancels the review rather
 // than save the unverified draft.
 func TestInterruptDuringVerify(t *testing.T) {

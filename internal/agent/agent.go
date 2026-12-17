@@ -680,6 +680,8 @@ const severityRules = "Rules in your user or project instructions (CLAUDE.md, AG
 // errCancelled ends a run or job you cancelled.
 var errCancelled = errors.New("cancelled")
 
+var errIsolation = errors.New("refusing review: cannot confirm review isolation")
+
 // cancellable is ctx, cancelled with errCancelled once cancelled reports
 // true. It checks every second until stop.
 func cancellable(ctx context.Context, cancelled func() bool) (context.Context, func()) {
@@ -790,7 +792,7 @@ func (r *jobRun) review(ctx context.Context) error {
 		verify, session = input+draftReview(first)+verify, ""
 	}
 	final, sid2, err := r.turn(ctx, verify, session, "verifying findings")
-	if errors.Is(err, errCancelled) {
+	if errors.Is(err, errCancelled) || errors.Is(err, errIsolation) {
 		return r.fail(err)
 	}
 	if errors.Is(err, errUsage) {

@@ -1,6 +1,7 @@
 package agent_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -45,13 +46,46 @@ func backend(t *testing.T, name string, configure ...func(*config.Config)) agent
 	return be
 }
 
+const codexFeatures = `
+if [ "$1" = features ]; then
+  [ "$*" = "features list -c features.plugins=false -c features.apps=false" ] || exit 1
+  echo 'apps stable false'
+  echo 'plugins stable false'
+  exit 0
+fi
+`
+
+func TestCodexCancelsFeatureCheck(t *testing.T) {
+	fakeBin(t, "codex", `sleep 10 & wait`)
+	ctx, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	_, _, err := backend(t, "codex").Review(ctx, agent.Turn{Dir: t.TempDir()})
+	if err == nil || ctx.Err() == nil || time.Since(start) > 7*time.Second {
+		t.Fatalf("expected cancellation without waiting for the child, got %v after %s", err, time.Since(start))
+	}
+}
+
+func TestCodexRefusesUnconfirmedIsolation(t *testing.T) {
+	for _, output := range []string{"apps stable true false\nplugins stable false", "apps stable true\napps stable false\nplugins stable false", "apps stable true\nplugins stable false", "apps stable false\nplugins stable true", "apps stable false", ""} {
+		t.Run(output, func(t *testing.T) {
+			dir := fakeBin(t, "codex", `echo '`+output+`'`)
+			_, _, err := backend(t, "codex").Review(t.Context(), agent.Turn{Dir: t.TempDir()})
+			args := read(filepath.Join(dir, "args"))
+			if err == nil || !strings.Contains(err.Error(), "refusing review") || !strings.HasPrefix(args, "features\nlist\n") {
+				t.Fatalf("want refusal before exec, got %v with %q", err, args)
+			}
+		})
+	}
+}
+
 // Codex: JSONL events, the review from the final agent message, the thread
 // ID as the session, read-only sandbox, and resume by ID.
 func TestCodexReview(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("CODEX_HOME", home)
 	_ = os.WriteFile(filepath.Join(home, "config.toml"), []byte("[mcp_servers.docs]\ncommand = \"docs-server\"\n[mcp_servers.prowl]\ncommand = \"prowl\"\nargs = [\"mcp\"]\n"), 0o600)
-	dir := fakeBin(t, "codex", `
+	dir := fakeBin(t, "codex", codexFeatures+`
 echo '{"type":"thread.started","thread_id":"th-1"}'
 echo '{"type":"item.started","item":{"type":"command_execution","command":"bash -lc '"'"'git diff origin/main...HEAD'"'"'"}}'
 echo '{"type":"item.completed","item":{"type":"agent_message","text":"`+strings.ReplaceAll(review, `"`, `\"`)+`"}}'
@@ -86,18 +120,28 @@ echo '{"type":"turn.completed"}'
 		ToolServer: []string{"/bin/prowl", "agent-tools", "o/api", `C:\wt`}}); err != nil {
 		t.Fatal(err)
 	}
-	if args := read(filepath.Join(dir, "args")); !strings.HasPrefix(args, "exec\nresume\n") || !strings.Contains(args, "\nth-1\n-\n") {
-		t.Errorf("resume args wrong:\n%s", args)
+	resume := read(filepath.Join(dir, "args"))
+	chat := strings.Join(be.Chat(agent.Turn{Session: "th-1"}).Args, "\n")
+	for _, flag := range []string{"features.plugins=false", "features.apps=false"} {
+		if !strings.Contains(args, "-c\n"+flag+"\n") || !strings.Contains(resume, "-c\n"+flag+"\n") {
+			t.Errorf("missing %q on review or verification", flag)
+		}
+		if strings.Contains(chat, flag) {
+			t.Errorf("interactive chat got the review setting %q", flag)
+		}
 	}
-	if args := read(filepath.Join(dir, "args")); !strings.Contains(args, `mcp_servers.prowl.args=["agent-tools","o/api","C:\\wt"]`) || !strings.Contains(args, `mcp_servers.prowl.tools.run.approval_mode="approve"`) || !strings.Contains(args, "mcp_servers.prowl.tool_timeout_sec=660") ||
-		strings.Contains(args, "mcp_servers.prowl.enabled=false") || !strings.Contains(args, "mcp_servers.prowl.enabled=true") {
-		t.Errorf("the tool server and its approved run tool should reach codex:\n%s", args)
+	if !strings.HasPrefix(resume, "exec\nresume\n") || !strings.Contains(resume, "\nth-1\n-\n") {
+		t.Errorf("resume args wrong:\n%s", resume)
+	}
+	if !strings.Contains(resume, `mcp_servers.prowl.args=["agent-tools","o/api","C:\\wt"]`) || !strings.Contains(resume, `mcp_servers.prowl.tools.run.approval_mode="approve"`) || !strings.Contains(resume, "mcp_servers.prowl.tool_timeout_sec=660") ||
+		strings.Contains(resume, "mcp_servers.prowl.enabled=false") || !strings.Contains(resume, "mcp_servers.prowl.enabled=true") {
+		t.Errorf("the tool server and its approved run tool should reach codex:\n%s", resume)
 	}
 }
 
 // A failed Codex turn reports its error instead of an empty review.
 func TestCodexError(t *testing.T) {
-	fakeBin(t, "codex", `
+	fakeBin(t, "codex", codexFeatures+`
 echo '{"type":"thread.started","thread_id":"th-2"}'
 echo '{"type":"turn.failed","error":{"message":"401 Unauthorized"}}'
 exit 1
