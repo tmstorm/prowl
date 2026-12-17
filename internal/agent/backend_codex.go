@@ -13,6 +13,8 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
+
+	"github.com/tmstorm/prowl/internal/platform"
 )
 
 // codexBackend runs OpenAI's Codex CLI (`codex exec`).
@@ -125,6 +127,31 @@ func codexToolServer(toolServer []string) []string {
 // for approval. The sandbox has no network, which is why prowl puts the PR's
 // history in the prompt.
 func (codexBackend) Review(ctx context.Context, t Turn) (*result, string, error) {
+	isolation := []string{"-c", "features.plugins=false", "-c", "features.apps=false"}
+	check := exec.CommandContext(ctx, "codex", append([]string{"features", "list"}, isolation...)...)
+	platform.KillGroup(check)
+	check.Dir, check.Env = t.Dir, t.env()
+	out, err := check.Output()
+	if err != nil {
+		return nil, "", fmt.Errorf("%w: codex features list: %w", errIsolation, err)
+	}
+	disabled := make(map[string]bool)
+	for line := range strings.Lines(string(out)) {
+		fields := strings.Fields(line)
+		if len(fields) == 0 || (fields[0] != "plugins" && fields[0] != "apps") {
+			continue
+		}
+		if len(fields) != 3 || fields[2] != "false" {
+			return nil, "", fmt.Errorf("%w: codex did not disable %s", errIsolation, fields[0])
+		}
+		disabled[fields[0]] = true
+	}
+	for _, name := range []string{"plugins", "apps"} {
+		if !disabled[name] {
+			return nil, "", fmt.Errorf("%w: codex features list omitted %s", errIsolation, name)
+		}
+	}
+
 	tmp, err := os.MkdirTemp("", "prowl-codex-")
 	if err != nil {
 		return nil, "", err
@@ -141,6 +168,7 @@ func (codexBackend) Review(ctx context.Context, t Turn) (*result, string, error)
 	}
 	args = append(args, "--json", "--output-schema", schemaPath, "-o", lastPath,
 		"-c", `sandbox_mode="read-only"`, "-c", `approval_policy="never"`)
+	args = append(args, isolation...)
 	if len(t.ToolServer) > 0 {
 		args = append(args, codexServersOff("prowl")...)
 		args = append(args, codexToolServer(t.ToolServer)...)

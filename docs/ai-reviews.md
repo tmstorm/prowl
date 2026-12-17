@@ -14,7 +14,7 @@ reviewers = ["claude", "codex"]
 | Agent | Runs | Notes |
 | --- | --- | --- |
 | `claude` (default) | `claude -p` with read-only tools, no MCP servers but prowl's own `run` tool, and only your user settings | Needs [Claude Code](https://claude.com/claude-code). A PR's own `.claude/settings.json` doesn't apply. |
-| `codex` | `codex exec` in the read-only sandbox, with your MCP servers off | Needs the [Codex CLI](https://github.com/openai/codex), logged in. The sandbox has no network, which is fine: prowl puts the PR's history in the prompt. |
+| `codex` | `codex exec` in the read-only sandbox, with apps, plugins and your MCP servers off | Needs the [Codex CLI](https://github.com/openai/codex), logged in. The sandbox has no network, which is fine: prowl puts the PR's history in the prompt. |
 | `command` | any shell command | Reads the prompt on stdin and prints the review as JSON (`prowl schema`). Gets `PROWL_SCHEMA` and `PROWL_MODEL` in its environment. Use it for Gemini, opencode, a local model, or a script. |
 
 ## Starting a review
@@ -42,6 +42,8 @@ Reviews follow the repo's own rules. prowl finds `AGENTS.md`, `CLAUDE.md`, `CONT
 `[agent] context_dirs` adds directories the agent may read, such as a local clone of your org's standards repo. A GitHub link in the guidelines to `github.com/<the PR's owner>/<a context dir's name>/...` is read from that clone.
 
 List skills every review must use in `[agent] skills`. Claude Code and Codex load their own skills, so prowl names them in the prompt. When a skill is installed only for another agent (a Claude skill while Codex reviews), or the agent is a `command`, prowl puts the skill's text into the prompt instead. The review says which guidelines and skills it followed.
+
+Codex plugins can start MCP servers of their own, so prowl turns off plugins and apps during automated reviews. Prowl skips the review with an error if `codex features list` cannot confirm both are off. If a review needs a skill from a plugin, install the skill separately. Opening a chat with the reviewer uses your usual Codex settings.
 
 ## Several reviewers
 
