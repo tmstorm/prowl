@@ -22,6 +22,7 @@ var Content []byte
 var shipped = []string{
 	"e69629bfe82ad7cace20d843e49be6ae6b37b1fea3eb8fd868dc2256aa8759db", // v0.1.0
 	"7b1289036a00d5902a99e3cf2ba907b66d5edf56045ad1e0fab92f8fd7aa7b32", // v0.7.0
+	"0f7609a6a80625e909e0ac1c179216d5bb48aa4d0af2ea051082e73d536dd1bc", // v0.13.0
 }
 
 const Name = "prowl-findings"

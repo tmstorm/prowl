@@ -191,6 +191,9 @@ func (d *detail) agentSection(run *core.Review, cur []*core.Review) []brow {
 				loc += sDim.Render(" · ") + sGreen.Render("also found by "+also)
 			}
 			addF("      "+loc, k)
+			if f.Excluded && f.Dismissed != "" {
+				addF("      "+sDim.Render("dismissed: "+f.Dismissed), k)
+			}
 			for _, l := range renderMarkdown(f.Body, d.w-8) {
 				if f.Excluded {
 					l = sDim.Render(ansi.Strip(l))
@@ -265,6 +268,8 @@ func (d *detail) historyRows(current *core.Review) []brow {
 				switch {
 				case f.Posted:
 					state = sGreen.Render("posted")
+				case f.Dismissed != "":
+					state = sDim.Render("dismissed: " + f.Dismissed)
 				case f.Excluded:
 					state = sDim.Render("excluded")
 				}

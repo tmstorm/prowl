@@ -45,7 +45,7 @@ For each finding, in order:
 
 1. Read the code at the cited location and around it. Confirm the problem is real on this branch as it is now. Do not trust the finding's wording on its own.
 2. If it holds up, make the smallest change that fixes it, following the repo's own guidelines (AGENTS.md, CLAUDE.md, CONTRIBUTING.md). Add or update a test when the finding is about behavior.
-3. If it does not hold up, or is already fixed, change nothing and note why.
+3. If it does not hold up, or is already fixed, change nothing and note why. When it is wrong, or the user decided against it, also run `prowl dismiss N --reason "<why>"` with the finding's number, so the next review doesn't raise it again. The user sees each dismissal and its reason. Don't dismiss a finding because it is hard to fix, or one that is already fixed. prowl refuses to let you dismiss a must-fix: tell the user why you disagree and leave the decision to them.
 4. Findings about "the PR description" cannot be fixed in code. Draft the corrected text for the user instead of editing the PR.
 
 Run the repo's tests or checks for what you changed if they are quick.
@@ -57,4 +57,4 @@ Run the repo's tests or checks for what you changed if they are quick.
 
 ## Report
 
-Finish with one line per finding: its number and title, then fixed, already fixed, or not changed with the reason. Then list any drafted PR description text and thread replies, each reply with its thread ID, and pass on anything in a reviewer's note the user should act on.
+Finish with one line per finding: its number and title, then fixed, already fixed, or not changed with the reason and whether you dismissed it. Then list any drafted PR description text and thread replies, each reply with its thread ID, and pass on anything in a reviewer's note the user should act on.

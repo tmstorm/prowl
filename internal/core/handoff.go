@@ -25,9 +25,17 @@ var severityRank = map[Severity]int{MustFix: 0, ShouldFix: 1, Nit: 2}
 
 // Combine merges the findings of several agents' reviews into one list, as
 // they are posted: excluded findings left out (unless all), and a finding
-// two agents agree on kept once, at the higher severity. Findings from the
+// two agents agree on kept once, at the higher severity. With all, a finding
+// one agent left out and another didn't is the live one, so it is excluded
+// only when every agent left it out. Findings from the
 // same agent are never merged, however close.
 func Combine(runs []*Review, all bool) []Finding {
+	return combine(runs, all, nil)
+}
+
+// combine is Combine, calling merged with each finding it keeps and the
+// index in the combined list it went into.
+func combine(runs []*Review, all bool, merged func(r *Review, finding, into int)) []Finding {
 	var out []Finding
 	for _, r := range runs {
 		if !r.Finished() {
@@ -35,17 +43,26 @@ func Combine(runs []*Review, all bool) []Finding {
 		}
 		earlier := len(out)
 	next:
-		for _, f := range r.Findings {
+		for j, f := range r.Findings {
 			if f.Excluded && !all {
 				continue
 			}
 			for i := range out[:earlier] {
 				if Agree(out[i], f) {
-					if severityRank[f.Severity] < severityRank[out[i].Severity] {
+					switch {
+					case out[i].Excluded && !f.Excluded:
+						out[i] = f
+					case out[i].Excluded == f.Excluded && severityRank[f.Severity] < severityRank[out[i].Severity]:
 						out[i].Severity = f.Severity
+					}
+					if merged != nil {
+						merged(r, j, i)
 					}
 					continue next
 				}
+			}
+			if merged != nil {
+				merged(r, j, len(out))
 			}
 			out = append(out, f)
 		}
@@ -56,7 +73,8 @@ func Combine(runs []*Review, all bool) []Finding {
 // FindingsMarkdown renders the current reviews' findings, combined, for
 // another agent (or a person) to act on, then each reviewer's notes from
 // notes (by reviewer, as Notes returns them): what it held back or
-// couldn't check. Excluded findings are left out unless all is set. A
+// couldn't check. Excluded findings are left out unless all is set, but keep
+// their numbers, so prowl dismiss means the same finding after each one. A
 // finding or note from a review of an older commit than the newest review
 // says so, since a reviewer's latest review can trail the branch by weeks.
 // The newest review is the last one made: a slow review of an older commit
@@ -79,9 +97,13 @@ func FindingsMarkdown(runs []*Review, notes map[string][]Note, key, currentHead 
 		}
 		b.WriteString("\n\n")
 	}
-	n := 0
-	for _, f := range Combine(runs, all) {
+	n, shown := 0, 0
+	for _, f := range Combine(runs, true) {
 		n++
+		if f.Excluded && !all {
+			continue
+		}
+		shown++
 		loc := "the PR description"
 		if f.Path != "" {
 			loc = fmt.Sprintf("`%s:%d`", f.Path, f.Line)
@@ -99,7 +121,7 @@ func FindingsMarkdown(runs []*Review, notes map[string][]Note, key, currentHead 
 		}
 		b.WriteString("\n")
 	}
-	if n == 0 {
+	if shown == 0 {
 		b.WriteString("No findings.\n")
 	}
 	for _, r := range runs {
@@ -156,7 +178,7 @@ func olderReview(runs []*Review, f Finding, at *Review) *Review {
 // findings, without treating them as gospel.
 func HandoffPrompt(findings string) string {
 	return "Check these review findings against the code on this branch and fix the ones that hold up. " +
-		"Verify each one first; if you disagree with a finding, say why instead of changing code. " +
+		"Verify each one first; if you disagree with a finding, say why instead of changing code, and run `prowl dismiss N --reason \"why\"` so the next review doesn't raise it again (only I can dismiss a must-fix). " +
 		"A \"Note from\" section is the reviewer writing to me, not a finding: don't change code for it, but tell me anything in it I should act on. " +
 		"Don't commit or push; I'll review your changes.\n\n" + findings
 }

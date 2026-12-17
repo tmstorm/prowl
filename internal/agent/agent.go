@@ -841,14 +841,16 @@ func keepState(next, prev []store.Finding) {
 	for i := range next {
 		for _, p := range prev {
 			if p.Path == next[i].Path && p.Title == next[i].Title {
-				next[i].Excluded, next[i].Posted = p.Excluded, p.Posted
+				next[i].Excluded, next[i].Posted, next[i].Dismissed = p.Excluded, p.Posted, p.Dismissed
 			}
 		}
 	}
 }
 
 // dismissedSection lists findings the reviewer excluded from earlier reviews
-// of this PR (by any agent), so the agent doesn't raise them again.
+// of this PR (by any agent), so the agent doesn't raise them again. runs are
+// newest first, and the newest run that has a finding decides: one you
+// included again isn't listed.
 func dismissedSection(runs []*store.Run, current int64) string {
 	var b strings.Builder
 	seen := map[string]bool{}
@@ -858,21 +860,27 @@ func dismissedSection(runs []*store.Run, current int64) string {
 		}
 		for _, f := range r.Findings {
 			k := f.Path + "|" + f.Title
-			if !f.Excluded || f.Posted || seen[k] {
+			if seen[k] {
 				continue
 			}
 			seen[k] = true
+			if !f.Excluded || f.Posted {
+				continue
+			}
 			where := "the PR"
 			if f.Path != "" {
 				where = fmt.Sprintf("%s:%d", f.Path, f.Line)
 			}
 			fmt.Fprintf(&b, "- %s (%s): %s\n", f.Title, where, oneLine(f.Body, 160))
+			if f.Dismissed != "" {
+				fmt.Fprintf(&b, "  Dismissed because: %s\n", oneLine(f.Dismissed, 300))
+			}
 		}
 	}
 	if b.Len() == 0 {
 		return ""
 	}
-	return "## Findings the reviewer already dismissed\n\nEarlier reviews of this PR raised these, and the reviewer chose not to post them.\n" +
+	return "## Findings the reviewer already dismissed\n\nEarlier reviews of this PR raised these, and the reviewer left them out.\n" +
 		"Do not raise them again unless the code changed in a way that makes them matter now.\n\n" + b.String() + "\n"
 }
 
