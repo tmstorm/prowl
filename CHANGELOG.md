@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.1](https://github.com/tmstorm/prowl/compare/v0.13.0...v0.13.1) (2026-12-17)
+
+
+### Bug Fixes
+
+* **agent:** keep plugins and apps out of automated codex reviews ([#130](https://github.com/tmstorm/prowl/issues/130)) ([7195612](https://github.com/tmstorm/prowl/commit/7195612f5ea8c7042e40d75bc8ec15fbae790fd5))
+
 ## [0.13.0](https://github.com/tmstorm/prowl/compare/v0.12.0...v0.13.0) (2026-12-17)
 
 
