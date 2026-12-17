@@ -562,7 +562,8 @@ func TestReReviewTestsWhatChanged(t *testing.T) {
 	}
 }
 
-// A re-review of a local branch tests only what changed too.
+// A re-review of a local branch tests only what changed too, and raises
+// every problem still there, in code it reviewed before as well.
 func TestLocalReReviewTestsWhatChanged(t *testing.T) {
 	st, roots, bin, head := setupRun(t)
 	dir := filepath.Join(roots, "api")
@@ -573,8 +574,41 @@ func TestLocalReReviewTestsWhatChanged(t *testing.T) {
 	if err := agent.Run(t.Context(), cfg, st, nil, agent.Job{Repo: "o/api", Dir: dir, Branch: "main", Base: "main", Viewer: "me", Agent: "claude"}); err != nil {
 		t.Fatal(err)
 	}
-	if p := read(filepath.Join(bin, "prompts")); !strings.Contains(p, "You reviewed this branch before") || !strings.Contains(p, "Run only the tests for the code that changed since then") {
+	p := read(filepath.Join(bin, "prompts"))
+	if !strings.Contains(p, "You reviewed this branch before") || !strings.Contains(p, "Run only the tests for the code that changed since then") {
 		t.Errorf("the local re-review should test only what changed:\n%s", p)
+	}
+	if !strings.Contains(p, "in code you already reviewed too") || strings.Contains(p, "when they are must-fix") {
+		t.Errorf("the local re-review should raise every problem still there:\n%s", p)
+	}
+	if !strings.Contains(p, "stays a finding, even if an earlier review raised it") || !strings.Contains(p, "dismissed it, unless the code changed in a way that makes it matter now") || strings.Contains(p, "unless it is must-fix") || strings.Contains(p, "keep it only if you add something new") {
+		t.Errorf("the local re-review's verify turn should keep every problem still there:\n%s", p)
+	}
+}
+
+// A review before the PR raises every problem it finds as a finding,
+// whatever the reader's rules for reviewing other people's PRs say. A PR review doesn't get that instruction.
+func TestLocalReviewRaisesGaps(t *testing.T) {
+	st, roots, bin, head := setupRun(t)
+	cfg := config.Default()
+	cfg.RepoRoots = []string{roots}
+	if err := agent.Run(t.Context(), cfg, st, nil, agent.Job{Repo: "o/api", Dir: filepath.Join(roots, "api"), Branch: "main", Base: "main", Viewer: "me", Agent: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	const gap = "Every problem you find in the code is a finding, at the severity it deserves, never only a note"
+	p := read(filepath.Join(bin, "prompts"))
+	if !strings.Contains(p, gap) || !strings.Contains(p, "don't apply here") {
+		t.Errorf("the local review should raise every problem as a finding:\n%s", p)
+	}
+	if strings.Index(p, "## Before the pull request") < strings.Index(p, "## Severity") {
+		t.Error("the local review's section must come after How to review and Severity, which it overrides")
+	}
+	_ = os.Remove(filepath.Join(bin, "prompts"))
+	if err := agent.Run(t.Context(), cfg, st, nil, agent.Job{Repo: "o/api", Number: 7, Base: "main", Head: head, Author: "alice", Viewer: "me", Agent: "claude"}); err != nil {
+		t.Fatal(err)
+	}
+	if p := read(filepath.Join(bin, "prompts")); p == "" || strings.Contains(p, gap) {
+		t.Error("a PR review got the local review's instruction")
 	}
 }
 

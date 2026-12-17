@@ -356,6 +356,8 @@ The PR head is checked out in the current directory. See the change with:
 	if j.Dir == "" {
 		b.WriteString(pointsSection)
 		b.WriteString(actionSection)
+	} else {
+		b.WriteString(localGaps)
 	}
 	b.WriteString(`## Output rules
 
@@ -742,9 +744,9 @@ func (r *jobRun) review(ctx context.Context) error {
 	if err != nil {
 		return r.fail(err)
 	}
-	verify, session := verifyPrompt, sid
+	verify, session := verifyPrompt(r.j.Dir != ""), sid
 	if !r.be.Resumes() {
-		verify, session = input+draftReview(first)+verifyPrompt, ""
+		verify, session = input+draftReview(first)+verify, ""
 	}
 	final, sid2, err := r.turn(ctx, verify, session, "verifying findings")
 	if errors.Is(err, errCancelled) {
@@ -852,11 +854,31 @@ func existingDirs(dirs []string) []string {
 	return out
 }
 
-const verifyPrompt = `Now verify your review before the reader sees it. For each finding:
+// verifyPrompt asks the agent to check its draft. A PR review drops what
+// other reviewers already raised and what lies outside the change since the
+// reader's last review. A local review keeps an earlier finding the author
+// hasn't fixed, since the latest review is the only one the author works from.
+func verifyPrompt(local bool) string {
+	steps := verifyPR
+	if local {
+		steps = verifyLocal
+	}
+	return verifyCheck + steps + verifyRest
+}
+
+const verifyCheck = `Now verify your review before the reader sees it. For each finding:
 1. Re-open the cited code at HEAD and confirm the claim is true. Run the command or read the file again; do not rely on memory.
-2. Check it is not already raised, answered or resolved in the review history. If a reviewer raised it and it is still open, keep it only if you add something new.
+`
+
+const verifyPR = `2. Check it is not already raised, answered or resolved in the review history. If a reviewer raised it and it is still open, keep it only if you add something new.
 3. Check it is inside this change, or, on a re-review, inside what changed since the reader's last review, unless it is must-fix.
-Drop anything you cannot confirm. Lower severity that is overstated, and drop findings the severity rules leave out. A finding with an ` + "`extension_id`" + ` is the exception: keep it at its severity or higher, and only move it to a better line.
+`
+
+const verifyLocal = `2. Drop it if the author dismissed it, unless the code changed in a way that makes it matter now, or if the review history answers it.
+3. Check it is inside this change. On a re-review, a problem still there in code you reviewed before stays a finding, even if an earlier review raised it.
+`
+
+const verifyRest = `Drop anything you cannot confirm. Lower severity that is overstated, and drop findings the severity rules leave out. A finding with an ` + "`extension_id`" + ` is the exception: keep it at its severity or higher, and only move it to a better line.
 Check every point's verdict against the code at HEAD, and that a suggestion to close or draft the PR holds up; set it to none when it doesn't.
 Check every thread reply against its thread and the code: it is accurate and answers what was said. Fix a reply that is off rather than dropping it; empty its body only if sending it would be wrong.
 Then hold the summary, every body and every reply to the review instructions and the required skills, if any.
