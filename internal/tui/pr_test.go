@@ -678,3 +678,47 @@ func TestExtensionsPicker(t *testing.T) {
 	a.keys("n")
 	a.want("cancelled")
 }
+
+// <leader>p in an agent's section posts that agent's review alone; on the
+// tab's head it posts every agent's findings as one review.
+func TestPostFromAgentSection(t *testing.T) {
+	a := newApp(t, &fakeGitHub{PRs: []gh.PR{needsReview("api", 7, "fix: crash")}})
+	for _, agent := range []string{"claude", "codex"} {
+		id, _ := a.st.StartRun("o/api#7", "abc1234", agent, "", 0)
+		_ = a.st.FinishRun(id, "s-"+agent, agent+" says", "", []store.Finding{{Severity: "should-fix", Path: agent + ".go", Line: 1, Title: agent + " finding"}})
+	}
+	a.cfg.Agent.Reviewers = []string{"claude", "codex"}
+	a = reopen(a)
+	draft := func() string {
+		b, err := os.ReadFile(filepath.Join(config.DataDir(), "drafts", "review-api-7.md"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	a.keys("enter", "4")
+	a.want("or one agent's with")
+	a.keys("space", "p")
+	if d := draft(); !strings.Contains(d, "claude finding") || !strings.Contains(d, "codex finding") {
+		t.Fatalf("the head's draft isn't every agent's:\n%s", d)
+	}
+	a.search("codex says")
+	a.keys("space", "p")
+	if d := draft(); strings.Contains(d, "claude") || !strings.Contains(d, "codex finding") || !strings.Contains(d, "codex says") {
+		t.Fatalf("codex's section draft:\n%s", d)
+	}
+}
+
+// The review tab says when an agent reviewed another commit than the main
+// agent, so its findings post only from its section.
+func TestReviewOfAnotherCommitHeader(t *testing.T) {
+	a := newApp(t, &fakeGitHub{PRs: []gh.PR{needsReview("api", 7, "fix: crash")}})
+	for agent, head := range map[string]string{"claude": "abc1234", "codex": "def5678"} {
+		id, _ := a.st.StartRun("o/api#7", head, agent, "", 0)
+		_ = a.st.FinishRun(id, "s-"+agent, agent+" says", "", []store.Finding{{Severity: "should-fix", Path: agent + ".go", Line: 1, Title: agent + " finding"}})
+	}
+	a.cfg.Agent.Reviewers = []string{"claude", "codex"}
+	a = reopen(a)
+	a.keys("enter", "4")
+	a.want("1 of 2 findings will be posted", "Codex reviewed another commit")
+}

@@ -529,7 +529,7 @@ func TestAgentDraftAndSubmit(t *testing.T) {
 	refresh(t, co)
 	co.SetPending("o/api#7", []core.DraftComment{{Path: "b.go", Line: 3, Side: "RIGHT", Body: "mine"}})
 
-	d, err := co.AgentDraft("o/api#7")
+	d, err := co.AgentDraft("o/api#7", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -571,7 +571,7 @@ func TestPostMarksOnlyWhatWentOut(t *testing.T) {
 	c, _ := fake.Client()
 	co := core.New(config.Default(), c, st)
 	refresh(t, co)
-	d, err := co.AgentDraft("o/api#7")
+	d, err := co.AgentDraft("o/api#7", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -597,7 +597,7 @@ func TestApproveAgentDraftAfterPush(t *testing.T) {
 	c, _ := fake.Client()
 	co := core.New(config.Default(), c, st)
 	refresh(t, co)
-	d, err := co.AgentDraft("o/api#7")
+	d, err := co.AgentDraft("o/api#7", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -607,7 +607,7 @@ func TestApproveAgentDraftAfterPush(t *testing.T) {
 	if sent, err := co.Submit(t.Context(), "o/api#7", d); err == nil || sent.Review {
 		t.Fatalf("the approval should fail and not count as sent: %+v %v", sent, err)
 	}
-	if d, err = co.AgentDraft("o/api#7"); err != nil || len(d.Comments) != 0 {
+	if d, err = co.AgentDraft("o/api#7", ""); err != nil || len(d.Comments) != 0 {
 		t.Fatalf("the retry draft still holds the sent comments: %+v %v", d.Comments, err)
 	}
 	d.Event = "APPROVE"
@@ -618,6 +618,182 @@ func TestApproveAgentDraftAfterPush(t *testing.T) {
 	if len(rv) != 2 || rv[0]["event"] != "COMMENT" || rv[0]["commit_id"] != "abc1234" || rv[0]["comments"] == nil ||
 		rv[1]["event"] != "APPROVE" || rv[1]["commit_id"] != "def5678" || rv[1]["comments"] != nil {
 		t.Fatalf("sent: %v", rv)
+	}
+}
+
+// Posting one reviewer's review sends its summary, its findings, its
+// replies and its event alone, and leaves the other reviewer's for later.
+// That reviewer can still reply to a thread the other one's post started.
+func TestAgentDraftOfOneReviewer(t *testing.T) {
+	fake := &ghtest.GitHub{PRs: []gh.PR{ghtest.Requested(ghtest.PR("api", 7, "fix: crash", "alice"), "me")},
+		Threads: map[int][]gh.Thread{7: {{ID: "t1"}, {ID: "t2"}}}}
+	_, st := newCore(t, fake)
+	claude, _ := st.StartRun("o/api#7", "abc1234", "claude", "", 0)
+	_ = st.FinishRun(claude, "s1", "claude summary", "", []store.Finding{{Severity: "must-fix", Path: "a.go", Line: 10, Title: "nil map write", Body: "Init it."}})
+	_ = st.SaveReplies(claude, []store.ThreadReply{{ThreadID: "t1", Path: "a.go", Line: 3, To: "alice", Body: "Thanks."}})
+	codex, _ := st.StartRun("o/api#7", "abc1234", "codex", "", 0)
+	_ = st.FinishRun(codex, "s2", "codex summary", "", []store.Finding{{Severity: "should-fix", Path: "b.go", Line: 5, Title: "naming", Body: "Rename."}})
+	_ = st.SaveReplies(codex, []store.ThreadReply{{ThreadID: "t2", Path: "c.go", Line: 8, To: "alice", Body: "Still open."}})
+	c, _ := fake.Client()
+	co := core.New(config.Default(), c, st)
+	refresh(t, co)
+
+	d, err := co.AgentDraft("o/api#7", "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Event != "COMMENT" || d.Body != "codex summary" || len(d.Comments) != 1 || d.Comments[0].Path != "b.go" ||
+		len(d.Replies) != 1 || d.Replies[0].ThreadID != "t2" || !slices.Equal(d.Runs, []int64{codex}) {
+		t.Fatalf("codex draft: %+v", d)
+	}
+	if _, err := co.Submit(t.Context(), "o/api#7", d); err != nil {
+		t.Fatal(err)
+	}
+	if r, _ := st.Run(claude); r.Status == "posted" || r.Findings[0].Posted || r.Replies[0].Posted {
+		t.Fatalf("claude run after posting codex's: %+v", r)
+	}
+	if r, _ := st.Run(codex); r.Status != "posted" || !r.Findings[0].Posted || !r.Replies[0].Posted {
+		t.Fatalf("codex run after posting: %+v", r)
+	}
+
+	if d, err = co.AgentDraft("o/api#7", ""); err != nil {
+		t.Fatal(err)
+	}
+	if d.Event != "REQUEST_CHANGES" || d.Body != "claude summary" || len(d.Comments) != 1 || d.Comments[0].Path != "a.go" || len(d.Replies) != 1 {
+		t.Fatalf("what's left: %+v", d)
+	}
+	if _, err := co.AgentDraft("o/api#7", "gemini"); err == nil {
+		t.Fatal("a draft from a reviewer that never ran")
+	}
+}
+
+// A combined draft is one review on the main reviewer's commit. A review
+// of another commit stays out of it, to post from its section, but its
+// replies go with it. A reviewer whose findings were all left out isn't
+// marked posted.
+func TestAgentDraftOfOneCommit(t *testing.T) {
+	fake := &ghtest.GitHub{PRs: []gh.PR{ghtest.Requested(ghtest.PR("api", 7, "fix: crash", "alice"), "me")},
+		Threads: map[int][]gh.Thread{7: {{ID: "t1"}}}}
+	_, st := newCore(t, fake)
+	claude, _ := st.StartRun("o/api#7", "abc1234", "claude", "", 0)
+	_ = st.FinishRun(claude, "s1", "claude summary", "", []store.Finding{{Severity: "should-fix", Path: "a.go", Line: 10, Title: "naming", Body: "Rename."}})
+	codex, _ := st.StartRun("o/api#7", "def5678", "codex", "", 0)
+	_ = st.FinishRun(codex, "s2", "codex summary", "", []store.Finding{{Severity: "must-fix", Path: "b.go", Line: 5, Title: "slow loop", Body: "Hoist it."}})
+	_ = st.SaveReplies(codex, []store.ThreadReply{{ThreadID: "t1", Path: "old.go", Line: 3, To: "alice", Body: "Thanks, resolved."}})
+	gemini, _ := st.StartRun("o/api#7", "abc1234", "gemini", "", 0)
+	_ = st.FinishRun(gemini, "s3", "gemini summary", "", []store.Finding{{Severity: "nit", Path: "c.go", Line: 2, Title: "typo", Body: "Fix it.", Excluded: true}})
+	fake.PRs[0].HeadRefOid = "def5678"
+	c, _ := fake.Client()
+	co := core.New(config.Default(), c, st)
+	refresh(t, co)
+
+	d, err := co.AgentDraft("o/api#7", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Event != "COMMENT" || d.Body != "claude summary" || len(d.Comments) != 1 || d.Comments[0].Path != "a.go" ||
+		len(d.Replies) != 1 || d.Replies[0].ThreadID != "t1" {
+		t.Fatalf("combined draft: %+v", d)
+	}
+	if _, err := co.Submit(t.Context(), "o/api#7", d); err != nil {
+		t.Fatal(err)
+	}
+	if rv := fake.Reviews(); len(rv) != 1 || rv[0]["commit_id"] != "abc1234" {
+		t.Fatalf("sent: %v", rv)
+	}
+	if r, _ := st.Run(codex); r.Status == "posted" || r.Findings[0].Posted || !r.Replies[0].Posted {
+		t.Fatalf("codex after the combined post: %+v", r)
+	}
+	if r, _ := st.Run(gemini); r.Status == "posted" {
+		t.Fatalf("gemini sent nothing but is marked posted: %+v", r)
+	}
+}
+
+// Once the main reviewer's review is posted on its own, a combined post
+// takes its summary from a reviewer not posted yet.
+func TestCombinedPostAfterMainPosted(t *testing.T) {
+	fake := &ghtest.GitHub{PRs: []gh.PR{ghtest.Requested(ghtest.PR("api", 7, "fix: crash", "alice"), "me")}}
+	_, st := newCore(t, fake)
+	for _, agent := range []string{"claude", "codex"} {
+		id, _ := st.StartRun("o/api#7", "abc1234", agent, "", 0)
+		_ = st.FinishRun(id, "s-"+agent, agent+" summary", "", []store.Finding{{Severity: "should-fix", Path: agent + ".go", Line: 1, Title: "naming", Body: "Rename."}})
+	}
+	c, _ := fake.Client()
+	co := core.New(config.Default(), c, st)
+	refresh(t, co)
+	d, err := co.AgentDraft("o/api#7", "claude")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := co.Submit(t.Context(), "o/api#7", d); err != nil {
+		t.Fatal(err)
+	}
+	if d, err = co.AgentDraft("o/api#7", ""); err != nil || d.Body != "codex summary" || len(d.Comments) != 1 || d.Comments[0].Path != "codex.go" {
+		t.Fatalf("combined draft after claude posted: %+v %v", d, err)
+	}
+}
+
+// After one reviewer's review is posted, another's finding on the same
+// spot still goes out, at its own severity, whichever reviewed last.
+func TestAgentDraftAfterAgreeingFindingPosted(t *testing.T) {
+	for _, order := range [][]string{{"codex", "claude"}, {"claude", "codex"}} {
+		t.Run(order[0]+" first", func(t *testing.T) {
+			fake := &ghtest.GitHub{PRs: []gh.PR{ghtest.Requested(ghtest.PR("api", 7, "fix: crash", "alice"), "me")}}
+			_, st := newCore(t, fake)
+			findings := map[string]store.Finding{
+				"codex":  {Severity: "must-fix", Path: "a.go", Line: 10, Title: "nil map write", Body: "Init it."},
+				"claude": {Severity: "nit", Path: "a.go", Line: 11, Title: "map not made", Body: "Make it."},
+			}
+			for _, agent := range order {
+				id, _ := st.StartRun("o/api#7", "abc1234", agent, "", 0)
+				_ = st.FinishRun(id, "s-"+agent, agent+" summary", "", []store.Finding{findings[agent]})
+			}
+			c, _ := fake.Client()
+			co := core.New(config.Default(), c, st)
+			refresh(t, co)
+			d, err := co.AgentDraft("o/api#7", "codex")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := co.Submit(t.Context(), "o/api#7", d); err != nil {
+				t.Fatal(err)
+			}
+			if d, err = co.AgentDraft("o/api#7", ""); err != nil {
+				t.Fatal(err)
+			}
+			if d.Event != "COMMENT" || len(d.Comments) != 1 || !strings.Contains(d.Comments[0].Body, "map not made") {
+				t.Fatalf("draft after codex posted: %+v", d)
+			}
+		})
+	}
+}
+
+// A review that failed to post reopens in its own reviewer's draft, not in
+// another reviewer's.
+func TestFailedAgentDraftReopensForItsReviewer(t *testing.T) {
+	fake := &ghtest.GitHub{PRs: []gh.PR{ghtest.Requested(ghtest.PR("api", 7, "fix: crash", "alice"), "me")},
+		RejectReview: map[int]bool{1: true}}
+	_, st := newCore(t, fake)
+	for _, agent := range []string{"claude", "codex"} {
+		id, _ := st.StartRun("o/api#7", "abc1234", agent, "", 0)
+		_ = st.FinishRun(id, "s-"+agent, agent+" summary", "", []store.Finding{{Severity: "should-fix", Path: agent + ".go", Line: 1, Title: "naming", Body: "Rename."}})
+	}
+	c, _ := fake.Client()
+	co := core.New(config.Default(), c, st)
+	refresh(t, co)
+	d, err := co.AgentDraft("o/api#7", "codex")
+	if err != nil {
+		t.Fatal(err)
+	}
+	d.Body = "my edit"
+	if _, err := co.Submit(t.Context(), "o/api#7", d); err == nil {
+		t.Fatal("the post should fail")
+	}
+	if d, _ := co.AgentDraft("o/api#7", "claude"); d.Reopened || d.Body != "claude summary" {
+		t.Fatalf("claude's draft took codex's failed post: %+v", d)
+	}
+	if d, _ := co.AgentDraft("o/api#7", "codex"); !d.Reopened || d.Body != "my edit" {
+		t.Fatalf("codex's draft lost the failed post: %+v", d)
 	}
 }
 
@@ -1348,7 +1524,7 @@ func TestDraftWithReplies(t *testing.T) {
 	if err := co.SetReplyExcluded(id, "t2", true); err != nil {
 		t.Fatal(err)
 	}
-	d, err := co.AgentDraft("o/api#7")
+	d, err := co.AgentDraft("o/api#7", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1469,7 +1645,7 @@ func TestRepliesOnly(t *testing.T) {
 	c, _ := fake.Client()
 	co := core.New(config.Default(), c, st)
 	refresh(t, co)
-	d, err := co.AgentDraft("o/api#7")
+	d, err := co.AgentDraft("o/api#7", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1811,5 +1987,21 @@ func TestIncludeUndoesDismissalBesideOneLeftOut(t *testing.T) {
 	}
 	if r, _ := st.Run(ids["codex"]); !r.Findings[0].Excluded {
 		t.Errorf("included codex's copy, which you left out by hand: %+v", r.Findings[0])
+	}
+}
+
+// With the main reviewer posted, CombinedPost takes the newest review not
+// posted yet, whatever order the reviews come in, and leaves out findings
+// already posted.
+func TestCombinedPostPicksNewest(t *testing.T) {
+	claude := &core.Review{ID: 1, Agent: "claude", Status: core.ReviewPosted, HeadOid: "aaa"}
+	codex := &core.Review{ID: 2, Agent: "codex", Status: core.ReviewDone, HeadOid: "aaa"}
+	gemini := &core.Review{ID: 3, Agent: "gemini", Status: core.ReviewDone, HeadOid: "bbb",
+		Findings: []core.Finding{{Title: "sent", Posted: true}, {Title: "left"}}}
+	for _, order := range [][]*core.Review{{gemini, codex, claude}, {claude, codex, gemini}} {
+		summary, toPost := core.CombinedPost(order, "claude")
+		if summary != gemini || len(toPost) != 1 || len(toPost[0].Findings) != 1 || toPost[0].Findings[0].Title != "left" {
+			t.Fatalf("order %v: summary %+v, to post %+v", order, summary, toPost)
+		}
 	}
 }

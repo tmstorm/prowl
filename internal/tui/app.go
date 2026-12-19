@@ -2180,11 +2180,8 @@ func (m *Model) loadRuns() {
 // else whichever agent has reviewed the PR.
 func (m *Model) targetRun(it core.PR) *core.Review {
 	runs := m.runs[it.Key]
-	if d := m.details[it.Key]; d != nil && d.tab == tabReview && m.focus == fDetail {
-		v := &d.navs[tabReview]
-		if rows := d.rows[tabReview]; v.cur < len(rows) && rows[v.cur].agent != "" {
-			return core.Latest(runs, rows[v.cur].agent)
-		}
+	if reviewer := m.sectionReviewer(it); reviewer != "" {
+		return core.Latest(runs, reviewer)
 	}
 	if r := core.Latest(runs, m.cfg.Agent.Main()); r != nil {
 		return r
@@ -2195,10 +2192,25 @@ func (m *Model) targetRun(it core.PR) *core.Review {
 	return nil
 }
 
-// postReview opens one GitHub review in your editor made from every agent's
-// included findings.
+// sectionReviewer is the reviewer whose section the cursor is in on the AI
+// review tab, or "".
+func (m *Model) sectionReviewer(it core.PR) string {
+	d := m.details[it.Key]
+	if d == nil || d.tab != tabReview || m.focus != fDetail {
+		return ""
+	}
+	v := &d.navs[tabReview]
+	if rows := d.rows[tabReview]; v.cur < len(rows) {
+		return rows[v.cur].agent
+	}
+	return ""
+}
+
+// postReview opens a GitHub review in your editor: the review of the agent
+// whose section the cursor is in, else one made from every agent's included
+// findings.
 func (m *Model) postReview(it core.PR) tea.Cmd {
-	d, err := m.core.AgentDraft(it.Key)
+	d, err := m.core.AgentDraft(it.Key, m.sectionReviewer(it))
 	if err != nil {
 		m.fail(err.Error())
 		return nil

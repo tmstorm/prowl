@@ -3,6 +3,7 @@ package tui
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/tmstorm/prowl/internal/config"
 	"github.com/tmstorm/prowl/internal/core"
 )
 
@@ -39,15 +41,26 @@ func (d *detail) buildReview() []brow {
 		}
 		return rows
 	}
-	total, inc := 0, len(core.Combine(cur, false))
+	_, toPost := core.CombinedPost(cur, config.Agent{Reviewers: reviewerOrder}.Main())
+	total, inc, inTogether := 0, len(core.Combine(toPost, false)), 0
 	for _, r := range cur {
 		total += len(r.Findings)
 	}
+	for _, r := range toPost {
+		for _, f := range r.Findings {
+			if !f.Excluded {
+				inTogether++
+			}
+		}
+	}
 	var head []string
 	if total > 0 {
-		h := fmt.Sprintf("%d of %d findings will be posted, as one review", inc, total)
-		if len(cur) > 1 && inc < total {
-			h += " (findings both agents raised count once)"
+		h := fmt.Sprintf("%d of %d findings will be posted", inc, total)
+		if len(cur) > 1 {
+			h += fmt.Sprintf(" as one review, or one agent's with %sp in its section", leader)
+			if inc < inTogether {
+				h += " (findings both agents raised count once)"
+			}
 		}
 		head = append(head, sDim.Render(h))
 	}
@@ -59,7 +72,16 @@ func (d *detail) buildReview() []brow {
 		head = append(head, sYellow.Render(fmt.Sprintf("%d replies", n))+sDim.Render(" go out with it, each in its thread"))
 	}
 	if len(head) > 0 {
-		rows = append(rows, plainRow("  "+strings.Join(head, sDim.Render(" · "))), plainRow(""))
+		rows = append(rows, plainRow("  "+strings.Join(head, sDim.Render(" · "))))
+	}
+	for _, r := range cur {
+		left := slices.ContainsFunc(r.Findings, func(f core.Finding) bool { return !f.Posted && !f.Excluded })
+		if r.Finished() && left && !slices.ContainsFunc(toPost, func(p *core.Review) bool { return p.ID == r.ID }) {
+			rows = append(rows, plainRow("  "+sDim.Render(core.ReviewerTitle(r.Reviewer())+" reviewed another commit, so only its section posts its findings")))
+		}
+	}
+	if len(rows) > 0 {
+		rows = append(rows, plainRow(""))
 	}
 	for _, run := range cur {
 		rows = append(rows, d.agentSection(run, cur)...)
