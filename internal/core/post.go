@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,6 +27,9 @@ type Draft struct {
 	Replies  []DraftReply   // drafted thread replies sent after the review, each in its thread
 	Commit   string         // the commit the comments' lines are on; "" is the PR's head
 	Reopened bool           // Body is the review you wrote for this event that failed to post
+	// reviewer is the one reviewer an agent draft was made from, or "" for
+	// every reviewer's, so a failed post reopens only in its own draft.
+	reviewer string
 	// taken are the findings an agent draft was made from, so posting it
 	// marks only those posted, not one added to the run while you edited.
 	taken map[string]bool
@@ -124,50 +128,48 @@ func (co *Core) Draft(key string, event ReviewEvent) Draft {
 }
 
 // reopen puts back the text of a review that failed to post, when it was for
-// the same event: a review you wrote to approve never reopens as a change
-// request.
+// the same event and reviewer: a review you wrote to approve never reopens
+// as a change request, nor one reviewer's as another's.
 func (co *Core) reopen(key string, d *Draft) {
 	co.mu.Lock()
 	defer co.mu.Unlock()
-	if u, ok := co.unsent[key]; ok && u.Event == d.Event {
+	if u, ok := co.unsent[key]; ok && u.Event == d.Event && u.reviewer == d.reviewer {
 		d.Body, d.Reopened = u.Body, true
 		delete(co.unsent, key)
 	}
 }
 
-// AgentDraft is one review made from every current agent review's included
-// findings that aren't posted yet. The main reviewer's summary is the body,
-// findings about the PR itself are listed under it, and any must-fix
-// finding makes it a change request.
-func (co *Core) AgentDraft(key string) (Draft, error) {
-	cfg := co.Config()
+// AgentDraft is one review made from the included findings that aren't
+// posted yet: reviewer's alone, or when reviewer is "" those of every
+// review CombinedPost picks. The summary's review is the body, findings about
+// the PR itself are listed under it, and any must-fix finding makes it a
+// change request. Every reviewer's draft replies go with it either way,
+// since a reply goes to its thread whatever commit the thread is on.
+func (co *Core) AgentDraft(key, reviewer string) (Draft, error) {
 	co.mu.Lock()
 	var done []*Review
 	for _, r := range Current(co.runs[key]) {
-		if r.Finished() {
+		if r.Finished() && (reviewer == "" || r.Reviewer() == reviewer) {
 			done = append(done, r)
 		}
 	}
 	co.mu.Unlock()
 	if len(done) == 0 {
+		if reviewer != "" {
+			return Draft{}, fmt.Errorf("no finished AI review by %s to post", reviewer)
+		}
 		return Draft{}, fmt.Errorf("no finished AI review to post")
 	}
-	d := Draft{Event: EventComment, taken: map[string]bool{}}
-	summary := done[0]
-	for _, r := range done {
-		d.Runs = append(d.Runs, r.ID)
-		for _, f := range r.Findings {
-			d.taken[findingKey(f.Path, f.Line, f.Title)] = true
-		}
-		if r.Agent == cfg.Agent.Main() {
-			summary = r
-		}
-	}
+	d := Draft{Event: EventComment, reviewer: reviewer, taken: map[string]bool{}}
+	summary, toPost := CombinedPost(done, co.Config().Agent.Main())
+	sends := map[int64]bool{summary.ID: true}
+	combined := combine(toPost, false, func(r *Review, finding, _ int) {
+		f := r.Findings[finding]
+		sends[r.ID] = true
+		d.taken[findingKey(f.Path, f.Line, f.Title)] = true
+	})
 	var prLevel []string
-	for _, f := range Combine(done, false) {
-		if f.Posted {
-			continue
-		}
+	for _, f := range combined {
 		if f.Severity == MustFix {
 			d.Event = EventRequestChanges
 		}
@@ -189,6 +191,11 @@ func (co *Core) AgentDraft(key string) (Draft, error) {
 			}
 		}
 	}
+	for _, r := range done {
+		if sends[r.ID] {
+			d.Runs = append(d.Runs, r.ID)
+		}
+	}
 	co.mu.Lock()
 	if co.drafted == nil {
 		co.drafted = map[string]store.Review{}
@@ -198,6 +205,44 @@ func (co *Core) AgentDraft(key string) (Draft, error) {
 	d.Comments = append(d.Comments, co.Pending(key)...)
 	co.reopen(key, &d)
 	return d, nil
+}
+
+// CombinedPost picks what a post of every reviewer's review is made from, out
+// of each reviewer's current review: the review whose summary is the body,
+// and the finished reviews of its commit, since one GitHub review sits on
+// one commit, each holding only its findings not posted yet. The summary is
+// the main reviewer's plain review, else the newest, preferring one not
+// posted yet, so a reviewer posted on its own doesn't put its summary on
+// the PR again.
+func CombinedPost(current []*Review, main string) (summary *Review, toPost []*Review) {
+	var done, fresh []*Review
+	for _, r := range current {
+		if r.Finished() {
+			done = append(done, r)
+			if r.Status != ReviewPosted {
+				fresh = append(fresh, r)
+			}
+		}
+	}
+	if len(done) == 0 {
+		return nil, nil
+	}
+	pick := fresh
+	if len(pick) == 0 {
+		pick = done
+	}
+	summary = slices.MaxFunc(pick, func(a, b *Review) int { return cmp.Compare(a.ID, b.ID) })
+	if i := slices.IndexFunc(pick, func(r *Review) bool { return r.Agent == main && r.Profile == "" }); i >= 0 {
+		summary = pick[i]
+	}
+	for _, r := range done {
+		if r.HeadOid == summary.HeadOid {
+			u := *r
+			u.Findings = slices.DeleteFunc(slices.Clone(r.Findings), func(f Finding) bool { return f.Posted })
+			toPost = append(toPost, &u)
+		}
+	}
+	return summary, toPost
 }
 
 // Submit posts a review, then sends the draft's replies, each in its

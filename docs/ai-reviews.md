@@ -49,7 +49,9 @@ Codex plugins can start MCP servers of their own, so prowl turns off plugins and
 
 With more than one agent in `reviewers`, their reviews show together, one section per agent, in the order you listed them. When two agents flag the same spot (same file, within a few lines), each finding says `also found by …`; agreement is a good sign the problem is real. A profile's run counts as its own reviewer here, so "Claude · adversarial" can agree with plain Claude.
 
-Posting makes one GitHub review of every included finding. A problem two reviewers raised is posted once, at the higher of their two severities, and the main agent's summary is the body. The authors get one review, not one per agent.
+Posting from a reviewer's section posts that reviewer's review alone: its summary, its included findings and its draft replies. It requests changes only when one of its own findings is must-fix.
+
+Posting from anywhere else makes one GitHub review of every included finding. A problem two reviewers raised is posted once, at the higher of their two severities. The main agent's summary is the body, or, once the main agent was posted on its own, the summary of a reviewer not posted yet. A GitHub review sits on one commit, so a reviewer that reviewed a different commit from the main agent keeps its findings for a post from its own section, and the review tab says so. Every reviewer's draft replies go out, since a reply goes to its thread whatever commit the thread is on. A later review reads every thread you are in, whichever reviewer's post started it.
 
 ## Models
 
