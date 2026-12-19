@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.13.2](https://github.com/tmstorm/prowl/compare/v0.13.1...v0.13.2) (2026-12-19)
+
+
+### Bug Fixes
+
+* **review:** post one agent's AI review from its section ([#132](https://github.com/tmstorm/prowl/issues/132)) ([04ac966](https://github.com/tmstorm/prowl/commit/04ac96696c76b0d6a39232b9a88f1ef60cd989d9))
+
 ## [0.13.1](https://github.com/tmstorm/prowl/compare/v0.13.0...v0.13.1) (2026-12-17)
 
 
