@@ -49,6 +49,7 @@ type app struct {
 	late    chan tea.Msg // messages from commands, delivered in the next round
 	title   string       // the terminal tab title prowl last set
 	mouseOn int          // how often prowl turned mouse reporting on
+	cleared int          // how often prowl cleared the screen to redraw it
 }
 
 func newApp(t *testing.T, fake *fakeGitHub, configure ...func(*config.Config)) *app {
@@ -164,6 +165,9 @@ func (a *app) deliver(msg tea.Msg) {
 		if fmt.Sprintf("%T", msg) == "tea.enableMouseCellMotionMsg" {
 			a.mouseOn++
 		}
+		if fmt.Sprintf("%T", msg) == "tea.clearScreenMsg" {
+			a.cleared++
+		}
 		if fmt.Sprintf("%T", msg) == "tea.setWindowTitleMsg" {
 			a.title = fmt.Sprint(msg)
 		}
@@ -175,7 +179,7 @@ func (a *app) deliver(msg tea.Msg) {
 
 var keyNames = map[string]tea.KeyType{
 	"enter": tea.KeyEnter, "esc": tea.KeyEsc, "tab": tea.KeyTab, "space": tea.KeySpace, "ctrl+p": tea.KeyCtrlP,
-	"ctrl+c": tea.KeyCtrlC, "ctrl+s": tea.KeyCtrlS, "left": tea.KeyLeft, "right": tea.KeyRight, "up": tea.KeyUp, "down": tea.KeyDown, "backspace": tea.KeyBackspace,
+	"ctrl+c": tea.KeyCtrlC, "ctrl+s": tea.KeyCtrlS, "ctrl+l": tea.KeyCtrlL, "left": tea.KeyLeft, "right": tea.KeyRight, "up": tea.KeyUp, "down": tea.KeyDown, "backspace": tea.KeyBackspace,
 }
 
 // keys presses keys: names like "enter" or "ctrl+p", else each rune.

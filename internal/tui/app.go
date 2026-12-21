@@ -1118,6 +1118,9 @@ func (m *Model) key(k tea.KeyMsg) tea.Cmd {
 	if key == "ctrl+c" && m.popup == nil && m.mode != modeSearch {
 		return tea.Quit
 	}
+	if _, chat := m.popup.(*chatPopup); key == "ctrl+l" && !chat {
+		return tea.ClearScreen
+	}
 	if m.confirm != nil {
 		c := m.confirm
 		if c.no != nil && !slices.Contains([]string{"y", "Y", "n", "N", "esc"}, key) {

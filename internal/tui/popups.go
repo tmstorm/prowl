@@ -481,6 +481,7 @@ func (p *helpPopup) view(m *Model) string {
 		k("^d ^u", "half page"),
 		k("^f ^b", "full page"),
 		k("^e ^y", "scroll view"),
+		k("^l", "redraw the screen"),
 		k("H M L", "screen top / middle / bottom"),
 		k("zz zt zb", "center / top / bottom"),
 		k("/ n N", "search, next, previous"),
@@ -548,7 +549,7 @@ func (p *helpPopup) view(m *Model) string {
 		}
 		rows = append(rows, fit(a, colW)+fit(b, colW))
 	}
-	return popBox("Keys", strings.Join(rows, "\n")+"\n\n"+sDim.Render("prowl "+core.BuildVersion()+" · d or :help opens the docs · any other key closes"), w, pal.Accent)
+	return popBox("Keys", strings.Join(rows, "\n")+"\n\n"+sDim.Render("prowl "+core.BuildVersion()+" · d or :help opens the docs · esc closes"), w, pal.Accent)
 }
 
 // ---- repo picker (telescope-ish)

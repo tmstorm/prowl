@@ -30,6 +30,7 @@ Not a vim user? The arrow keys work: `↑`/`↓` move, `→` opens the PR pane a
 | `ctrl+p`, `<leader><leader>`, `<leader>ff` | fuzzy-find a PR, or paste a link to one |
 | `o` | open the PR on GitHub |
 | `R`, `<leader>r` | refresh now |
+| `ctrl+l` | clear and redraw the screen (in the chat window it goes to the agent) |
 | `?`, `<leader>?` | list the keys |
 | `:q`, `<leader>q` | quit |
 
