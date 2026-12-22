@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -84,6 +85,69 @@ func TestSplitDiff(t *testing.T) {
 		}
 	}
 	t.Fatalf("no row pairs old one with new one:\n%s", a.screen())
+}
+
+// A diff line too long for the pane wraps, in the unified and the split
+// diff, with every word on screen. Its rows are one line to comment on, to
+// suggest a change to and to copy.
+func TestLongDiffLinesWrap(t *testing.T) {
+	var words []string
+	for i := range 60 {
+		words = append(words, fmt.Sprintf("word%02d", i))
+	}
+	long := strings.Join(words, " ")
+	wide := strings.Repeat("界", 150) + "END"
+	diff := "diff --git a/a.md b/a.md\n--- a/a.md\n+++ b/a.md\n@@ -1,2 +1,3 @@\n ctx\n-short\n+" + long + "\n+" + wide + "\n"
+	a := newApp(t, &fakeGitHub{PRs: []gh.PR{needsReview("api", 7, "fix: crash")}, Diffs: map[int]string{7: diff}})
+	a.keys("enter", "3")
+	whole := func() {
+		t.Helper()
+		a.want(append(words, "END")...)
+		if n := strings.Count(a.screen(), "界"); n != 150 {
+			t.Errorf("%d of 150 wide characters on screen:\n%s", n, a.screen())
+		}
+	}
+	whole()
+	a.keys("s")
+	whole()
+	a.keys("s")
+
+	a.search("word00")
+	row := strings.Fields(strings.Trim(a.cursor(), " │"))
+	last := slices.Index(words, row[len(row)-1])
+	across := words[last] + " " + words[last+1]
+	a.search(across)
+	if c := a.cursor(); !strings.Contains(c, words[last]) {
+		t.Errorf("searching for %q, which wraps, put the cursor on %q", across, c)
+	}
+	a.search("word58")
+	if c := a.cursor(); !strings.Contains(c, "word58") {
+		t.Errorf("searching for word58 put the cursor on %q", c)
+	}
+	a.search("word00")
+	a.keys("j")
+	if c := a.cursor(); strings.Contains(c, "word00") || !strings.Contains(c, "word") {
+		t.Fatalf("j didn't move to the line's second row: %q", c)
+	}
+	a.keys("k", "v", "j", "y")
+	if got := a.copied(); got != long {
+		t.Errorf("copied %q, want the line once", got)
+	}
+	a.keys("j", "S")
+	a.want("Comment on a.md:2", "```suggestion")
+}
+
+// A visual selection stays on its lines when a new width wraps the lines
+// above it into another number of rows.
+func TestSelectionSurvivesResize(t *testing.T) {
+	diff := "diff --git a/a.md b/a.md\n--- a/a.md\n+++ b/a.md\n@@ -0,0 +1,4 @@\n+" + strings.Repeat("long ", 100) + "\n+first\n+second\n+third\n"
+	a := newApp(t, &fakeGitHub{PRs: []gh.PR{needsReview("api", 7, "fix: crash")}, Diffs: map[int]string{7: diff}})
+	a.keys("enter", "3")
+	a.search("first")
+	a.keys("v", "j", "+", "y")
+	if got := a.copied(); got != "first\nsecond" {
+		t.Errorf("copied %q after going full width, want the two selected lines", got)
+	}
 }
 
 // Several agents share the AI review tab: a section each with when it ran

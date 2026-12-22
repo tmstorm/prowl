@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/alecthomas/chroma/v2"
 	"github.com/alecthomas/chroma/v2/lexers"
@@ -310,12 +311,20 @@ func tints() diffTints {
 	}
 }
 
-// renderCode renders a highlighted add/del/context line: marker, line number
-// gutter, sign, code, with a GitHub-style tinted background for changes.
-// renderCode draws a code line of the diff with syntax colors and change
-// tints. gutter is the line number column: both numbers in the unified diff,
-// one side's in the split diff.
-func renderCode(l diffLine, hl *hlLine, width int, hasComment bool, gutter string) string {
+// unifiedGutter is the unified diff's line number column.
+func unifiedGutter(l diffLine) string {
+	return lineNum(l.oldLine) + " " + lineNum(l.newLine) + " "
+}
+
+// codeIndent is how many cells renderCode puts before the code: the comment
+// mark, the gutter and the sign.
+func codeIndent(gutter string) int { return 1 + lipgloss.Width(gutter) + 2 }
+
+// renderCode draws one row of a code line of the diff, the runes in part,
+// with syntax colors and change tints. gutter is the line number column:
+// both numbers in the unified diff, one side's in the split diff. Only the
+// line's first row shows it, with the comment mark and the sign.
+func renderCode(l diffLine, hl *hlLine, part runeSpan, width int, hasComment bool, gutter string) string {
 	t := tints()
 	var bg, emph, gutterBg, sign string
 	signStyle := sDim
@@ -330,7 +339,9 @@ func renderCode(l diffLine, hl *hlLine, width int, hasComment bool, gutter strin
 		sign = " "
 	}
 	mark := " "
-	if hasComment {
+	if part.from != 0 {
+		sign, gutter = " ", strings.Repeat(" ", lipgloss.Width(gutter))
+	} else if hasComment {
 		mark = sYellow.Render("◆")
 	}
 	withBg := func(s lipgloss.Style, c string) lipgloss.Style {
@@ -343,11 +354,21 @@ func renderCode(l diffLine, hl *hlLine, width int, hasComment bool, gutter strin
 	b.WriteString(mark)
 	b.WriteString(withBg(sDim, gutterBg).Render(gutter))
 	b.WriteString(withBg(signStyle, bg).Render(sign + " "))
-	used := 1 + lipgloss.Width(gutter) + 2
+	used := codeIndent(gutter)
 
 	pos := 0
 	for _, sg := range hl.segs {
-		runes := []rune(sg.text)
+		if pos >= part.to {
+			break
+		}
+		segStart, segEnd := pos, pos+utf8.RuneCountInString(sg.text)
+		from, to := max(part.from, segStart), min(part.to, segEnd)
+		if from >= to {
+			pos = segEnd
+			continue
+		}
+		runes := []rune(sg.text)[from-segStart : to-segStart]
+		pos = from
 		for len(runes) > 0 {
 			n := len(runes)
 			inEmph, next := hl.emphAt(pos)
@@ -365,10 +386,11 @@ func renderCode(l diffLine, hl *hlLine, width int, hasComment bool, gutter strin
 			}
 			st = withBg(st, c)
 			b.WriteString(st.Render(string(runes[:n])))
-			used += n
+			used += lipgloss.Width(string(runes[:n]))
 			pos += n
 			runes = runes[n:]
 		}
+		pos = segEnd
 	}
 	if pad := width - used; pad > 0 {
 		b.WriteString(withBg(lipgloss.NewStyle(), bg).Render(strings.Repeat(" ", pad)))
