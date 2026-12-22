@@ -62,6 +62,20 @@ func TestFoldInboxSection(t *testing.T) {
 	a.want("▾ NEEDS REVIEW 2", "fix: one", "fix: two")
 }
 
+// ctrl+l clears and redraws the screen, over a popup too, without closing it.
+func TestRedraw(t *testing.T) {
+	a := newApp(t, &fakeGitHub{PRs: []gh.PR{needsReview("api", 1, "fix: one")}})
+	a.keys("ctrl+l")
+	if a.cleared != 1 {
+		t.Fatalf("ctrl+l should clear the screen once, cleared %d times", a.cleared)
+	}
+	a.keys("?", "ctrl+l")
+	if a.cleared != 2 {
+		t.Fatalf("ctrl+l should clear the screen over a popup, cleared %d times", a.cleared)
+	}
+	a.want("d or :help opens the docs")
+}
+
 // A sync with fewer PRs (one merged) keeps the PR you're on selected.
 func TestSyncWithFewerPRs(t *testing.T) {
 	fake := &fakeGitHub{}
@@ -366,7 +380,7 @@ func TestLegendAndHelp(t *testing.T) {
 	for _, w := range []int{80, 120, 160} {
 		a.resize(w, 50)
 		a.keys("space", "?")
-		a.want("Keys", "any other key closes", "hide it")
+		a.want("Keys", "esc closes", "hide it")
 		if n := len(a.lines()); n != a.h {
 			t.Fatalf("width %d: screen has %d lines, help wrapped", w, n)
 		}
@@ -481,7 +495,7 @@ func TestNewcomerKeys(t *testing.T) {
 	a := newApp(t, &fakeGitHub{PRs: []gh.PR{needsReview("api", 7, "fix: crash")}})
 	a.want("↑↓ move · ←→ panes · enter open · ? keys", "<space> menu")
 	a.keys("?")
-	a.want("Keys", "any other key closes", "suggest a change", "Leader · a few of them", "<space>    every action")
+	a.want("Keys", "esc closes", "suggest a change", "Leader · a few of them", "<space>    every action")
 	a.keys("esc")
 	a.keys("right", "4")
 	a.want("No AI review yet")

@@ -184,6 +184,10 @@ func TestChat(t *testing.T) {
 	a.paste("hello")
 	a.keys("enter")
 	a.waitFor("got hello")
+	a.keys("ctrl+l")
+	if a.cleared != 0 {
+		t.Fatal("ctrl+l in the chat should go to the agent, not redraw prowl")
+	}
 	a.keys("enter")
 	a.waitFor("chat ended")
 	if a.mouseOn == 0 {
