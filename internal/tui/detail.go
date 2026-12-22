@@ -403,25 +403,36 @@ func (d *detail) highlighter() *highlighter {
 
 // searchLines is the text of each row to look for q in. A row of a wrapped
 // diff line reads on into the next one far enough to find a q that starts on
-// it, so a match is on the row where it starts.
+// it, so a match is on the row where it starts. A newline, which no q has,
+// separates the two sides of a paired row in the split diff.
 func (d *detail) searchLines(q string) []string {
 	d.build()
 	rows := d.rows[d.tab]
 	lines := d.diffs[d.sinceReview]
 	out := make([]string, len(rows))
-	var text []rune
+	var text, added []rune
+	from := func(line []rune, part runeSpan) string {
+		if part == pastEnd {
+			return ""
+		}
+		return string(line[part.from:min(part.to+len([]rune(q))-1, len(line))])
+	}
 	for i, r := range rows {
 		switch {
 		case r.diff >= 0 && r.diff < len(lines) && lines[r.diff].commentable():
 			if !wrapped(rows, i) {
 				text = []rune(expandTabs(lines[r.diff].text))
+				if r.pair >= 0 {
+					added = []rune(expandTabs(lines[r.pair].text))
+				}
 			}
 			part := r.left
 			if splitDiff && lines[r.diff].kind == lkAdd {
 				part = r.right
 			}
-			if part != pastEnd {
-				out[i] = string(text[part.from:min(part.to+len([]rune(q))-1, len(text))])
+			out[i] = from(text, part)
+			if r.pair >= 0 {
+				out[i] += "\n" + from(added, r.right)
 			}
 		case r.diff >= 0 && r.diff < len(lines):
 			out[i] = lines[r.diff].text
