@@ -18,7 +18,7 @@ Review threads appear in the overview with the code they refer to, and in the di
 
 ## The diff
 
-The diff shows the changes since your last review when you have one, or the full diff. It's unified, or side by side.
+The diff shows the changes since your last review when you have one, or the full diff. It's unified, or side by side. A line too long for the pane wraps onto the rows below it, which have no line number; a comment on any of them goes on the whole line.
 
 Marking a file viewed is GitHub's own "Viewed" checkbox, so it syncs with the web UI, and a file that changes after you viewed it is flagged again.
 

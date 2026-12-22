@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/tmstorm/prowl/internal/core"
 )
@@ -175,7 +176,7 @@ func (d *detail) buildDiff() []brow {
 				default:
 					r.diff = adds[k]
 				}
-				rows = append(rows, r)
+				rows = append(rows, d.wrapRow(r, lines)...)
 				addThreads(lines[r.diff])
 				if r.pair >= 0 {
 					addThreads(lines[r.pair])
@@ -184,7 +185,7 @@ func (d *detail) buildDiff() []brow {
 			i += len(dels) + len(adds) - 1
 			continue
 		}
-		rows = append(rows, brow{diff: i, file: file, finding: -1, pair: -1})
+		rows = append(rows, d.wrapRow(brow{diff: i, file: file, finding: -1, pair: -1}, lines)...)
 		if l.commentable() {
 			addThreads(l)
 		}
@@ -204,29 +205,120 @@ func changeRun(lines []diffLine, i int) (dels, adds []int) {
 	return dels, adds
 }
 
+// runeSpan is a range of runes [from,to) of a diff line. Only a line's first
+// row starts at 0.
+type runeSpan struct{ from, to int }
+
+// pastEnd is a side of the split diff that ended on a row above.
+var pastEnd = runeSpan{-1, -1}
+
+// wrapped reports whether row i continues the diff line of the row above.
+func wrapped(rows []brow, i int) bool {
+	return i > 0 && rows[i].diff >= 0 && rows[i-1].diff == rows[i].diff
+}
+
+// wrapRow splits a row of code into as many rows as its text needs to fit
+// the pane.
+func (d *detail) wrapRow(r brow, lines []diffLine) []brow {
+	l := lines[r.diff]
+	if !l.commentable() {
+		return []brow{r}
+	}
+	var left, right []runeSpan
+	if splitDiff {
+		old, cur := splitSides(r, lines)
+		lw, rw := d.splitWidths()
+		if old != nil {
+			left = wrapCode(old.text, lw-codeIndent(lineNum(old.oldLine)+" "))
+		}
+		if cur != nil {
+			right = wrapCode(cur.text, rw-codeIndent(lineNum(cur.newLine)+" "))
+		}
+	} else {
+		left = wrapCode(l.text, d.w-codeIndent(unifiedGutter(l)))
+	}
+	at := func(spans []runeSpan, i int) runeSpan {
+		if i < len(spans) {
+			return spans[i]
+		}
+		return pastEnd
+	}
+	rows := make([]brow, max(len(left), len(right)))
+	for i := range rows {
+		rows[i] = r
+		rows[i].left, rows[i].right = at(left, i), at(right, i)
+	}
+	return rows
+}
+
+// wrapCode splits a diff line into parts at most width cells wide, after a
+// space where it can. A space in the indentation doesn't count, as breaking
+// there would leave a blank row.
+func wrapCode(text string, width int) []runeSpan {
+	text = expandTabs(text)
+	if len(text) <= width || width < 1 {
+		return []runeSpan{{0, len([]rune(text))}}
+	}
+	var out []runeSpan
+	start, pos, used := 0, 0, 0
+	brk, sinceBrk := 0, 0
+	code := false
+	for text != "" {
+		cluster, w := ansi.FirstGraphemeCluster(text, ansi.GraphemeWidth)
+		text = text[len(cluster):]
+		for used+w > width && pos > start {
+			if brk > start {
+				out = append(out, runeSpan{start, brk})
+				start, used = brk, sinceBrk
+			} else {
+				out = append(out, runeSpan{start, pos})
+				start, used = pos, 0
+			}
+			sinceBrk = used
+		}
+		pos += len([]rune(cluster))
+		used += w
+		sinceBrk += w
+		if cluster != " " {
+			code = true
+		} else if code {
+			brk, sinceBrk = pos, 0
+		}
+	}
+	return append(out, runeSpan{start, pos})
+}
+
+// splitWidths is how wide each side of the split diff is.
+func (d *detail) splitWidths() (left, right int) {
+	left = (d.w - 1) / 2
+	return left, d.w - 1 - left
+}
+
+// splitSides is the old and the new line a row of the split diff shows, nil
+// for a side that has none.
+func splitSides(r brow, lines []diffLine) (old, cur *diffLine) {
+	l := &lines[r.diff]
+	switch {
+	case l.kind == lkCtx:
+		return l, l
+	case l.kind == lkDel && r.pair >= 0:
+		return l, &lines[r.pair]
+	case l.kind == lkDel:
+		return l, nil
+	}
+	return nil, l
+}
+
 // splitRow draws a row of the split diff: the old line on the left and the
 // new line on the right, either side blank when the row has none.
 func (d *detail) splitRow(r brow, lines []diffLine) string {
-	left := (d.w - 1) / 2
-	right := d.w - 1 - left
-	var old, cur *diffLine
-	l := lines[r.diff]
-	switch {
-	case l.kind == lkCtx:
-		old, cur = &l, &l
-	case l.kind == lkDel:
-		old = &l
-		if r.pair >= 0 {
-			cur = &lines[r.pair]
-		}
-	default:
-		cur = &l
-	}
-	side := func(dl *diffLine, idx, width int, n int) string {
+	left, right := d.splitWidths()
+	old, cur := splitSides(r, lines)
+	side := func(dl *diffLine, idx int, part runeSpan, width, n int) string {
 		if dl == nil {
 			return strings.Repeat(" ", width)
 		}
-		return renderCode(*dl, d.highlighter().get(lines, idx), width, d.pendingIdx(*dl) >= 0, lineNum(n)+" ")
+		return renderCode(*dl, d.highlighter().get(lines, idx), part, width, d.pendingIdx(*dl) >= 0, lineNum(n)+" ")
 	}
 	newIdx := r.diff
 	if r.pair >= 0 {
@@ -239,7 +331,7 @@ func (d *detail) splitRow(r brow, lines []diffLine) string {
 	if cur != nil {
 		newN = cur.newLine
 	}
-	return side(old, r.diff, left, oldN) + sBorder.Render("│") + side(cur, newIdx, right, newN)
+	return side(old, r.diff, r.left, left, oldN) + sBorder.Render("│") + side(cur, newIdx, r.right, right, newN)
 }
 
 func (d *detail) pendingIdx(l diffLine) int {

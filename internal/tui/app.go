@@ -119,13 +119,12 @@ type Model struct {
 	animating bool
 
 	// vim state
-	mode         mode
-	pending      string
-	visualAnchor int
-	press        press
-	search       string
-	searchBack   bool
-	searchInput  textinput.Model
+	mode        mode
+	pending     string
+	press       press
+	search      string
+	searchBack  bool
+	searchInput textinput.Model
 
 	popup          popup
 	confirm        *confirm
@@ -1864,7 +1863,7 @@ func (m *Model) findNext(back bool) {
 	if smart {
 		q = strings.ToLower(q)
 	}
-	lines := m.searchLines()
+	lines := m.searchLines(q)
 	v := m.activeNav()
 	if len(lines) == 0 {
 		return
@@ -1894,10 +1893,11 @@ func (m *Model) findNext(back bool) {
 	m.info("/" + m.search)
 }
 
-func (m *Model) searchLines() []string {
+// searchLines is the text of each row of the focused pane to look for q in.
+func (m *Model) searchLines(q string) []string {
 	if m.focus == fDetail {
 		if d := m.current(); d != nil {
-			return d.searchLines()
+			return d.searchLines(q)
 		}
 	}
 	out := make([]string, len(m.rows))

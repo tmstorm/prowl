@@ -32,19 +32,21 @@ var reviewerOrder = []string{"claude"}
 type brow struct {
 	text    string
 	plain   string
-	diff    int    // index into the diff lines (rendered lazily), -1 otherwise
-	file    string // diff: file the row belongs to
-	block   string // fold block id
-	head    bool   // first row of its block
-	folded  bool   // head row: the block is currently folded
-	off     int    // row offset inside its block
-	fresh   bool   // first row of an item that is new to you
-	thread  string // review thread id
-	finding int    // index into detail.flat (a current review's finding), -1 otherwise
-	agent   string // AI review tab: the agent whose section the row is in
-	reply   string // AI review tab: the thread a draft reply answers
-	pair    int    // split diff: the added line shown beside a removed one, -1 none
-	doc     string // the docs topic of the part the row is in, when it has its own
+	diff    int      // index into the diff lines (rendered lazily), -1 otherwise
+	file    string   // diff: file the row belongs to
+	block   string   // fold block id
+	head    bool     // first row of its block
+	folded  bool     // head row: the block is currently folded
+	off     int      // row offset inside its block
+	fresh   bool     // first row of an item that is new to you
+	thread  string   // review thread id
+	finding int      // index into detail.flat (a current review's finding), -1 otherwise
+	agent   string   // AI review tab: the agent whose section the row is in
+	reply   string   // AI review tab: the thread a draft reply answers
+	pair    int      // split diff: the added line shown beside a removed one, -1 none
+	left    runeSpan // the part of the diff line on this row; in the split diff, the left side's
+	right   runeSpan // split diff: the right side's part
+	doc     string   // the docs topic of the part the row is in, when it has its own
 }
 
 // splitDiff shows the diff side by side: old on the left, new on the right.
@@ -99,6 +101,7 @@ type detail struct {
 	ciLogs      map[int64]ciLog        // failed Actions jobs' logs, as gl loaded them
 
 	navs    [3]nav
+	anchor  int // the row of the open tab where the visual selection started
 	rows    [3][]brow
 	dirty   bool
 	jumpNew bool // put the cursor on the newest unread activity on first view
@@ -237,6 +240,18 @@ type cursorAnchor struct {
 	ok        bool
 }
 
+func anchorAt(rows []brow, i int) cursorAnchor {
+	if i >= len(rows) {
+		return cursorAnchor{}
+	}
+	r := rows[i]
+	a := cursorAnchor{id: rowID(r), block: r.block, cur: i, ok: true}
+	if r.block == "" && r.file != "" {
+		a.block = "file:" + r.file
+	}
+	return a
+}
+
 func (d *detail) build() {
 	if !d.dirty {
 		return
@@ -244,14 +259,9 @@ func (d *detail) build() {
 	d.dirty = false
 	var anchors [3]cursorAnchor
 	for t := range d.rows {
-		if c := d.navs[t].cur; c < len(d.rows[t]) {
-			r := d.rows[t][c]
-			anchors[t] = cursorAnchor{id: rowID(r), block: r.block, cur: c, ok: true}
-			if r.block == "" && r.file != "" {
-				anchors[t].block = "file:" + r.file
-			}
-		}
+		anchors[t] = anchorAt(d.rows[t], d.navs[t].cur)
 	}
+	selection := anchorAt(d.rows[d.tab], d.anchor)
 	d.rows[tabOverview] = d.buildOverview()
 	d.rows[tabDiff] = d.buildDiff()
 	d.rows[tabReview] = d.buildReview()
@@ -262,6 +272,9 @@ func (d *detail) build() {
 			v.cur = restoreCursor(d.rows[t], a.id, a.block, a.cur)
 		}
 		v.setLen(len(d.rows[t]), d.bodyH(t))
+	}
+	if a := selection; a.ok {
+		d.anchor = restoreCursor(d.rows[d.tab], a.id, a.block, a.cur)
 	}
 	if d.jumpNew && d.det != nil {
 		d.jumpNew = false
@@ -388,15 +401,31 @@ func (d *detail) highlighter() *highlighter {
 	return h
 }
 
-func (d *detail) searchLines() []string {
+// searchLines is the text of each row to look for q in. A row of a wrapped
+// diff line reads on into the next one far enough to find a q that starts on
+// it, so a match is on the row where it starts.
+func (d *detail) searchLines(q string) []string {
 	d.build()
 	rows := d.rows[d.tab]
 	lines := d.diffs[d.sinceReview]
 	out := make([]string, len(rows))
+	var text []rune
 	for i, r := range rows {
-		if r.diff >= 0 && r.diff < len(lines) {
+		switch {
+		case r.diff >= 0 && r.diff < len(lines) && lines[r.diff].commentable():
+			if !wrapped(rows, i) {
+				text = []rune(expandTabs(lines[r.diff].text))
+			}
+			part := r.left
+			if splitDiff && lines[r.diff].kind == lkAdd {
+				part = r.right
+			}
+			if part != pastEnd {
+				out[i] = string(text[part.from:min(part.to+len([]rune(q))-1, len(text))])
+			}
+		case r.diff >= 0 && r.diff < len(lines):
 			out[i] = lines[r.diff].text
-		} else {
+		default:
 			out[i] = r.plain
 		}
 	}
@@ -825,7 +854,7 @@ func (m *Model) detailKey(d *detail, key string) tea.Cmd {
 			m.mode = modeNormal
 		} else {
 			m.mode = modeVisual
-			m.visualAnchor = v.cur
+			d.anchor = v.cur
 		}
 		return nil
 	case "y":
@@ -873,6 +902,7 @@ func (m *Model) detailKey(d *detail, key string) tea.Cmd {
 			return m.toggleViewed(d)
 		case "s":
 			splitDiff = !splitDiff
+			m.mode = modeNormal
 			for _, other := range m.details {
 				other.dirty = true
 			}
@@ -1057,7 +1087,7 @@ func (m *Model) bodyMouse(d *detail, top int, msg tea.MouseMsg) tea.Cmd {
 			return nil
 		}
 		if m.mode != modeVisual {
-			m.mode, m.visualAnchor = modeVisual, m.press.row
+			m.mode, d.anchor = modeVisual, m.press.row
 		}
 		v.jump(at)
 	case tea.MouseActionRelease:
@@ -1107,6 +1137,9 @@ func (d *detail) yankText(a, b int) (string, int) {
 			out = append(out, strings.TrimRight(r.plain, " "))
 			continue
 		}
+		if i > a && wrapped(rows, i) {
+			continue
+		}
 		out = append(out, lines[r.diff].text)
 		if splitDiff && lines[r.diff].kind == lkDel && r.pair >= 0 {
 			out = append(out, lines[r.pair].text)
@@ -1117,8 +1150,8 @@ func (d *detail) yankText(a, b int) (string, int) {
 
 // selection is the rows visual mode covers, or the cursor's row alone.
 func (m *Model) selection(v *nav) (int, int) {
-	if m.mode == modeVisual {
-		return min(m.visualAnchor, v.cur), max(m.visualAnchor, v.cur)
+	if d := m.current(); d != nil && m.mode == modeVisual {
+		return min(d.anchor, v.cur), max(d.anchor, v.cur)
 	}
 	return v.cur, v.cur
 }
@@ -1166,6 +1199,9 @@ func (m *Model) commentOnSelection(d *detail, suggest bool) tea.Cmd {
 	a, b := m.selection(v)
 	var sel []diffLine
 	for i := a; i <= b && i < len(rows); i++ {
+		if i > a && wrapped(rows, i) {
+			continue
+		}
 		if r := rows[i]; r.diff >= 0 && lines[r.diff].commentable() {
 			if l := commentLine(r, lines); !suggest || l.newLine > 0 {
 				sel = append(sel, l)
@@ -1321,7 +1357,7 @@ func (d *detail) body(m *Model) []string {
 					row = d.splitRow(r, lines)
 				case r.diff >= 0 && lines[r.diff].commentable():
 					l := lines[r.diff]
-					row = renderCode(l, d.highlighter().get(lines, r.diff), d.w, d.pendingIdx(l) >= 0, lineNum(l.oldLine)+" "+lineNum(l.newLine)+" ")
+					row = renderCode(l, d.highlighter().get(lines, r.diff), r.left, d.w, d.pendingIdx(l) >= 0, unifiedGutter(l))
 				case r.diff >= 0:
 					row = renderDiffLine(lines[r.diff], d.w)
 				default:
