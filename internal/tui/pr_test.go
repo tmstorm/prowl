@@ -87,6 +87,37 @@ func TestSplitDiff(t *testing.T) {
 	t.Fatalf("no row pairs old one with new one:\n%s", a.screen())
 }
 
+// In the split diff, search finds text on either side of a row that pairs a
+// removed line with an added one, on the row where it is, but no match runs
+// from one side into the other.
+func TestSearchSplitDiffSides(t *testing.T) {
+	var words []string
+	for i := range 60 {
+		words = append(words, fmt.Sprintf("word%02d", i))
+	}
+	diff := "diff --git a/a.md b/a.md\n--- a/a.md\n+++ b/a.md\n@@ -1,2 +1,2 @@\n ctx\n-old giraffe\n+" + strings.Join(words, " ") + "\n"
+	a := newApp(t, &fakeGitHub{PRs: []gh.PR{needsReview("api", 1, "fix: one")}, Diffs: map[int]string{1: diff}})
+	a.keys("enter", "3", "s")
+	t.Cleanup(func() { a.keys("s") })
+	for _, word := range []string{"word58", "giraffe", "word00"} {
+		a.search(word)
+		if c := a.cursor(); !strings.Contains(c, word) {
+			t.Errorf("searching for %q put the cursor on %q", word, c)
+		}
+	}
+	row := strings.Fields(strings.Trim(a.cursor(), " │"))
+	last := slices.Index(words, row[len(row)-1])
+	across := words[last] + " " + words[last+1]
+	a.search("ctx")
+	a.search(across)
+	a.wantNot("pattern not found")
+	if c := a.cursor(); !strings.Contains(c, words[last]) {
+		t.Errorf("searching for %q, which wraps, put the cursor on %q", across, c)
+	}
+	a.search("giraffeword00")
+	a.want("pattern not found: giraffeword00")
+}
+
 // A diff line too long for the pane wraps, in the unified and the split
 // diff, with every word on screen. Its rows are one line to comment on, to
 // suggest a change to and to copy.
@@ -116,7 +147,9 @@ func TestLongDiffLinesWrap(t *testing.T) {
 	row := strings.Fields(strings.Trim(a.cursor(), " │"))
 	last := slices.Index(words, row[len(row)-1])
 	across := words[last] + " " + words[last+1]
+	a.search("ctx")
 	a.search(across)
+	a.wantNot("pattern not found")
 	if c := a.cursor(); !strings.Contains(c, words[last]) {
 		t.Errorf("searching for %q, which wraps, put the cursor on %q", across, c)
 	}
