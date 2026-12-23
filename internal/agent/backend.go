@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/tmstorm/prowl/internal/config"
 	"github.com/tmstorm/prowl/internal/platform"
@@ -137,7 +138,9 @@ func ReviewerTitle(reviewer string) string {
 // stream runs bin with args in t's checkout, t's prompt on stdin, and hands
 // each line it prints to each, as the agents print one JSON event a line.
 // It returns why bin failed to start or exited badly. Cancelling ctx kills
-// bin and what it started.
+// bin and what it started, and stops reading after cmd.WaitDelay: Wait applies
+// that delay only once the reading is done, and a child that outlived the kill
+// would hold the output open.
 func stream(ctx context.Context, t Turn, bin string, args []string, each func(line []byte)) error {
 	cmd := exec.CommandContext(ctx, bin, args...)
 	platform.KillGroup(cmd)
@@ -149,6 +152,9 @@ func stream(ctx context.Context, t Turn, bin string, args []string, each func(li
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("start %s: %w", bin, err)
 	}
+	defer context.AfterFunc(ctx, func() {
+		time.AfterFunc(cmd.WaitDelay, func() { _ = out.Close() })
+	})()
 	sc := bufio.NewScanner(out)
 	sc.Buffer(make([]byte, 1024*1024), 64*1024*1024)
 	for sc.Scan() {
