@@ -523,6 +523,28 @@ sleep 60
 	}
 }
 
+// A process the agent started can outlive the kill and hold its output open.
+// The stopped review ends without waiting for it.
+func TestStopWithSurvivingChild(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("the agent is a shell script")
+	}
+	st, roots, bin, head := setupRun(t)
+	_ = os.WriteFile(filepath.Join(bin, "claude"), []byte(`#!/bin/sh
+case "$*" in "-p /usage"*|auth*) exit 0 ;; esac
+cat >/dev/null
+perl -e 'setpgrp; $| = 1; print "$ARGV[0]\n"; sleep 40' '{"type":"rate_limit_event","rate_limit_info":{"unifiedWindows":{"seven_day":{"utilization":0.93}}}}' 2>/dev/null &
+wait
+`), 0o755)
+	cfg := config.Default()
+	cfg.RepoRoots = []string{roots}
+	start := time.Now()
+	err := agent.Run(t.Context(), cfg, st, nil, agent.Job{Repo: "o/api", Number: 7, Base: "main", Head: head, Agent: "claude"})
+	if err == nil || !strings.Contains(err.Error(), "weekly limit is 93% used") || time.Since(start) > 30*time.Second {
+		t.Fatalf("run ended with %v after %s", err, time.Since(start))
+	}
+}
+
 func TestCodexIsolationFailureOnVerification(t *testing.T) {
 	st, roots, _, _ := setupRun(t)
 	fakeBin(t, "codex", `
