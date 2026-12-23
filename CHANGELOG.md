@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.14.0](https://github.com/tmstorm/prowl/compare/v0.13.2...v0.14.0) (2026-12-23)
+
+
+### Features
+
+* **tui:** redraw the screen with ctrl+l ([#134](https://github.com/tmstorm/prowl/issues/134)) ([b923044](https://github.com/tmstorm/prowl/commit/b923044d4ffa550578027e068022a20715d8ae05))
+
+
+### Bug Fixes
+
+* **agent:** end a stopped review when a child process survives ([#138](https://github.com/tmstorm/prowl/issues/138)) ([83a8871](https://github.com/tmstorm/prowl/commit/83a88715bba9a1b81b06b7b2c59fc1df3a1767c8))
+* **diff:** search both sides of the side-by-side diff ([#137](https://github.com/tmstorm/prowl/issues/137)) ([eed746e](https://github.com/tmstorm/prowl/commit/eed746ed9ec0aafd2bc4b246b9988826bc2d0bf2))
+* **diff:** wrap long lines instead of cutting them off ([#136](https://github.com/tmstorm/prowl/issues/136)) ([b5745cf](https://github.com/tmstorm/prowl/commit/b5745cfeb1c6d2a89f49cd1729ce09475f77eda5))
+
 ## [0.13.2](https://github.com/tmstorm/prowl/compare/v0.13.1...v0.13.2) (2026-12-19)
 
 
